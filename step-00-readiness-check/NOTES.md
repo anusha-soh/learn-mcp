@@ -40,7 +40,14 @@ Nothing built yet — Step 00 is a readiness check: seven self-tests on Git, the
  
 ### Done by hand or skipped
 - Check 5 (SQL) not yet passed — not skipped, see learning plan below.
- 
+
+### Bootcamp skills self-tests
+
+| Skill | Self-test passed? | Notes |
+| --- | --- | --- |
+| work-checker | Not yet verified | Run its self-test before starting Step 01 |
+| practice-questions | Not yet verified | Run its self-test before starting Step 01 |
+
 ## My ongoing learning plan: SQL and TypeScript
  
 I'm weakest on SQL (check 5, not yet passed) and still building confidence in TypeScript (check 3, passed but want to go deeper). Rather than block on these now, I'm giving them **1 hour a day**, alongside building the actual steps, and tracking progress here.
