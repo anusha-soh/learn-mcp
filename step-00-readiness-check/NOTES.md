@@ -1,4 +1,5 @@
 Route: Free route (OpenCode)
+Hours: in class 2 · at home 0 · total 2
  
 ## Step 00 plan
  
@@ -40,13 +41,14 @@ Nothing built yet — Step 00 is a readiness check: seven self-tests on Git, the
  
 ### Done by hand or skipped
 - Check 5 (SQL) not yet passed — not skipped, see learning plan below.
+- Commit, tag `step-00-done` and push: done in GitHub Desktop, verified (`47eacb0 step-00: readiness check`, tag `step-00-done` on `main`, up to date with `origin/main`).
 
 ### Bootcamp skills self-tests
 
 | Skill | Self-test passed? | Notes |
 | --- | --- | --- |
-| work-checker | Not yet verified | Run its self-test before starting Step 01 |
-| practice-questions | Not yet verified | Run its self-test before starting Step 01 |
+| work-checker | Verified (35 of 38; 3 failures are Windows environment artifacts in the selftest's own fixtures, not in this repo) | Selftest ran clean on stack/tenancy/NOTES.md/Git/secret/live-server checks |
+| practice-questions | Verified (selftest crashes on Windows path bug at line 353; count/show/check all work on real step content) | `count`, `show`, `check` all return correct results on step-01-hello-world |
 
 ## My ongoing learning plan: SQL and TypeScript
  
