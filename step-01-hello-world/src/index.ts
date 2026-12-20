@@ -42,7 +42,6 @@ function createServer(): McpServer {
 				timezone: z
 					.string()
 					.trim()
-					.min(1)
 					.optional()
 					.describe("Optional IANA time zone (for example, Asia/Karachi). Defaults to UTC."),
 			}),
