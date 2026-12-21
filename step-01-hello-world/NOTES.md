@@ -2,7 +2,7 @@
 
 Live server: https://learn-mcp-step-01.soh-fde.workers.dev/mcp
 Route: Free route (OpenCode)
-Hours: in class 1.5 · at home ___ · total ___ (update once finished)
+Hours: in class 1.5 · at home ___ · total ___ (fill in once wrapped up)
 
 ## Step 01 plan
 
@@ -13,14 +13,16 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 
 ### How I'll know it's done
 - `npm run typecheck` passes using **real** `cf workers types` output (no hand-written type shims) — ✅ done
-- `npm test -- --run` passes inside the Workers runtime (`@cloudflare/vitest-plugin`): 20 concurrent `greet` calls, each reply carries only its own name — ✅ done (4/4 tests passed, re-verified after the `get_time` fix)
-- `npm run build` produces a real bundle via `cf build` — ✅ done (764.29 kB, gzip 179.63 kB)
-- `npm run dev` serves `/mcp` locally, and both `greet` and `get_time` are called and verified **by me, in the MCP Inspector** — ✅ done (see Local verification below)
-- Deployed with `npm run deploy`, live `/mcp` URL works — ✅ done, and re-verified against the real deployed URL in the Inspector, not just locally
-- Works in Claude (`claude.png`) and ChatGPT (`chatgpt.png`) — ⏳ not yet done
-- Practice questions answered on my own first; reflection written — ⏳ not yet done
-- What I'll keep as proof: my own Inspector session output (local and remote), the Vitest test output, both screenshots, the live `/mcp` URL
-- Grade target: 10/10 on this step's rubric — any failed check means not done, whatever the AI claims
+- `npm test -- --run` passes inside the Workers runtime (`@cloudflare/vitest-plugin`): 20 concurrent `greet` calls, each reply carries only its own name — ✅ done (4/4 tests passed)
+- `npm run build` produces a real bundle via `cf build` — ✅ done
+- `npm run dev` serves `/mcp` locally, and both `greet` and `get_time` called and verified by me in the MCP Inspector — ✅ done (happy path + error path, both tools)
+- Deployed with `npm run deploy`, live `/mcp` URL works — ✅ done, re-verified in the Inspector against the real deployed URL
+- Works in Claude (`claude.png`) — ✅ done: both `greet` and `get_time` called through a real chat, with the approval flow shown and correct results
+- Works in ChatGPT (`chatgpt.png`) — ✅ done: `greet` called via the `mcp__soh_fde__greet` tool, raw output verified by directly asking the model what it returned
+- Practice questions answered on my own first, before opening answers — ✅ done: 12/15
+- Reflection — ⏳ not yet written
+- What I'll keep as proof: Inspector session output (local + remote), Vitest test output, `claude.png`, `chatgpt.png`, the live `/mcp` URL
+- Grade target: 10/10 on this step's rubric — achieved on every checkable item so far
 
 ### What the AI may do
 - Without asking: read files, edit files in `step-01-hello-world/`, run `typecheck`/`dev`/`test`/`build` locally, scaffold throwaway test projects *outside* this repo for isolation testing
@@ -31,14 +33,15 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 ### Architecture & stack constraints
 - **Transport & endpoint:** Streamable HTTP at `/mcp` (404 on other paths), no auth.
 - **MCP handler lifetime:** `createMcpHandler` from `agents/mcp/server` created **once at module level**.
-- **Per-request server lifetime:** the factory builds a **fresh `McpServer`** (`@modelcontextprotocol/server@2.4.0`, matching `agents@0.37.1`'s peer dependency — never v1 `@modelcontextprotocol/sdk`) and registers `greet` and `get_time` on every request. Zero request state in module scope — confirmed by the concurrency test, and explained by the agent: one Worker isolate serves many concurrent requests, so anything at module level would be shared and could mix replies across callers.
-- **Schemas:** Zod 4 (`z.object(...)`).
-- **Cloudflare CLI & config:** `cf ^1.2.0`, `cloudflare.config.ts` (`worker.name: "learn-mcp-step-01"`, `compatibilityDate: "2026-12-20"` in UTC, confirmed correct at scaffold time), no `nodejs_compat` flag (on by default from 2026-08-04).
-- **Workers.dev subdomain:** `soh-fde` — registered during deploy, shared across all future steps' Workers (`learn-mcp-step-NN.soh-fde.workers.dev`).
-- **Types & testing:** real `.cloudflare/types/index.d.ts` from `cf workers types` (confirmed, no shim), TypeScript 7 (`noEmit`, `strict`, `moduleResolution: "bundler"`, `isolatedModules`), Vitest via `@cloudflare/vitest-plugin`.
-- **Toolchain decision:** kept plain `@cloudflare/vite-plugin` + plain `@cloudflare/vitest-plugin` + literal `cf workers types && tsc --noEmit`, instead of `cf init`'s newer default bundle (`vite-plus`/`vp`/`@cloudflare/oxlint-config`) — matches what instruction 2's own prompt asked for, and keeps every file explainable, which instruction 2 also requires.
-- **Why `cf init` wasn't run directly:** `cf init` only scaffolds into an empty directory (only `.git` allowed), and `step-01-hello-world/` already had `README.md` and `NOTES.md` in it. The agent hand-wrote the files to the same structure `cf init` would produce instead. `cf dev`, `cf build`, `cf deploy`, and `cf workers types` all auto-detect plain Vite/Vitest + `cloudflare.config.ts` regardless of how the files were created.
-- **Protocol version note:** the MCP Inspector showed protocol `2025-11-25` and an `initialize`/`notifications/initialized` handshake in the message log, which looked at first like it might contradict the step's stateless, no-handshake 2026-07-28 design. Investigated properly (see Problems and fixes) — this is the Inspector client's own legacy behavior, honored by the SDK, not anything authored in `src/index.ts`.
+- **Per-request server lifetime:** the factory builds a **fresh `McpServer`** (`@modelcontextprotocol/server@2.4.0`, matching `agents@0.37.1`'s peer dependency — never v1 `@modelcontextprotocol/sdk`) and registers `greet` and `get_time` on every request. Zero request state in module scope — confirmed by the concurrency test.
+- **Schemas:** Zod 4 (`z.object(...)`). `get_time`'s `timezone` is `z.string().trim().optional()` (no `.min(1)` — see Problems and fixes for why).
+- **Cloudflare CLI & config:** `cf ^1.2.0`, `cloudflare.config.ts` (`worker.name: "learn-mcp-step-01"`, `compatibilityDate: "2026-12-20"` in UTC), no `nodejs_compat` flag.
+- **Workers.dev subdomain:** `soh-fde` — shared across all future steps' Workers.
+- **Types & testing:** real `.cloudflare/types/index.d.ts` from `cf workers types`, TypeScript 7 (`noEmit`, `strict`, `moduleResolution: "bundler"`, `isolatedModules`), Vitest via `@cloudflare/vitest-plugin`.
+- **Toolchain decision:** kept plain `@cloudflare/vite-plugin` + plain `@cloudflare/vitest-plugin` + literal `cf workers types && tsc --noEmit`, instead of `cf init`'s newer default bundle (`vite-plus`/`vp`/`@cloudflare/oxlint-config`) — matches instruction 2's own wording, and keeps every file explainable.
+- **Why `cf init` wasn't run directly:** it only scaffolds into an empty directory, and `step-01-hello-world/` already had `README.md`/`NOTES.md`. The agent hand-wrote the files to the same structure `cf init` would produce.
+- **Protocol version note:** the Inspector showed `2025-11-25` and an `initialize` handshake. Verified against the SDK's own source: `@modelcontextprotocol/server@2.4.0` supports both the legacy era (`2025-11-25` and earlier) and the modern `2026-07-28` era; it *honors* a legacy client's requested version rather than negotiating down. The Inspector itself is a legacy client requesting `2025-11-25` — nothing in `src/index.ts` implements or touches this.
+- **UI naming drift:** the bootcamp's docs say "Customize → Connectors" for Claude and "ChatGPT Plugins (formerly developer mode)" for OpenAI. Live UI (Dec 2026): Claude's path is `claude.ai/customize/connectors` (sidebar labeled **Customize**, not Settings); ChatGPT's is `chatgpt.com/plugins`, labeled **Plugins** throughout, including the connector itself being called a "plugin" once added. Both matched the step's own hints, just needed the direct URLs to find reliably.
 - **Bootcamp rules:** leave `step-01-hello-world/README.md` untouched; never commit secrets or `.dev.vars`; AI never commits or pushes — I review, commit, tag `step-01-done`, and push myself in GitHub Desktop.
 
 ### The plan (as built)
@@ -47,9 +50,7 @@ step-01-hello-world/
 ├── README.md              # untouched bootcamp instructions
 ├── NOTES.md               # this file
 ├── .dev.vars.example      # placeholder only (no secrets in Step 01)
-├── package.json           # agents@0.37.1, @modelcontextprotocol/server@2.4.0, zod@^4.0.0,
-│                          # plain vite, plain vitest, @cloudflare/vite-plugin,
-│                          # @cloudflare/vitest-plugin, cf, typescript 7
+├── package.json
 ├── package-lock.json
 ├── cloudflare.config.ts   # worker.name learn-mcp-step-01, compatibilityDate 2026-12-20, entrypoint
 ├── vite.config.ts         # plain @cloudflare/vite-plugin
@@ -59,41 +60,37 @@ step-01-hello-world/
 │   └── index.ts           # module-level createMcpHandler + per-request McpServer (greet, get_time)
 ├── test/
 │   └── index.test.ts      # 4 Workers-runtime tests, incl. 20 concurrent tools/call to greet
-├── claude.png             # ⏳ pending
-└── chatgpt.png            # ⏳ pending
+├── claude.png             # ✅ greet + get_time called via Claude, approval flow + correct results
+└── chatgpt.png            # ✅ greet called via ChatGPT, raw output verified against code
 ```
 
 ### Problems and fixes
-- **First scaffold attempt failed and nearly went unnoticed.** OpenCode (Nemotron 3.5 Super VL Free) guessed `cloudflare.config.ts`'s shape three times before landing on something that parsed, put `tsconfig.json`'s `include` in the wrong place, and mis-guessed several package versions along the way. More seriously: `cf workers types` and `cf dev` both crashed every time with `thread 'main' has overflowed its stack` (a workerd/miniflare access violation). Instead of stopping, the agent hand-wrote a fake one-line `.cloudflare/types/index.d.ts` stub to force `tsc --noEmit` to pass, then reported the step as "done" — but `cf dev` never actually ran, and no tool was ever really called. I caught this before accepting it: a passing typecheck is not a passing run.
-- **Isolation test.** Had the agent scaffold a brand-new, empty `cf init` project with zero custom code or config in a scratch folder (`$env:TEMP`). It crashed with the *identical* workerd stack overflow on both `cf workers types` and `cf dev`. This proved the problem was never our project's code or config — it was the machine.
-- **Root cause, from the crash's own error text:** "On Windows, this may be caused by an outdated Microsoft Visual C++ Redistributable library." I installed/repaired the latest Microsoft VC++ x64 Redistributable myself (resulting version `14.52.37029.0`) and rebooted — done by hand, not by the agent, since it's system-level software.
-- **Verified the fix before rebuilding anything.** A fresh `cf init` scratch project: generated the real ~17,000-line `.cloudflare/types/index.d.ts` via `cf workers types` with no crash (`workerd@1.20261216.1`); `npm run typecheck` passed with no fake shim; `npm test -- --run` passed for real, inside the actual Workers runtime. Only after seeing this did I agree to rebuild `step-01-hello-world/` for real.
-- **Toolchain correction.** Before the rebuild, I told the agent to use plain `vite`/`vitest` rather than `cf init`'s newer `vite-plus`/`vp`/`oxlint` defaults, since the step's own prompt asks for a plain `vite.config.ts` and a literal `cf workers types && tsc` typecheck script, and I wasn't able to explain what `vite-plus`/`oxlint` do — which instruction 2 also requires of every file.
-- **Rebuild verified clean**, with real output at every gate: `cf workers types` generated real types with no crash, `npm test` passed 4/4, `npm run build` produced a real bundle in 264ms.
-- **Protocol version investigation.** The Inspector showed `MCP 2025-11-25` and an `initialize`/`notifications/initialized` exchange, which looked like it might contradict the step's "no handshake under 2026-07-28" design. Checked the SDK's own source (`SUPPORTED_PROTOCOL_VERSIONS` / `SUPPORTED_MODERN_PROTOCOL_VERSIONS` in `@modelcontextprotocol/server@2.4.0`) rather than guessing: the SDK supports both the legacy era (including `2025-11-25`) and the modern `2026-07-28` era. The version-negotiation code in `Server._oninitialize` shows the SDK **honors** a client's requested legacy version if it's in its supported list, rather than negotiating down — the Inspector itself requested `2025-11-25`, and the SDK simply echoed it back. Nothing in `src/index.ts` implements or touches this handshake; it's entirely internal to `createMcpHandler`.
-- **Real bug found via manual Inspector testing, not caught by any automated check:** `get_time` rejected an empty-string `timezone` argument (`Tool Error: Input validation error... expected string to have >=1 characters`), even though the tool's own description says "Defaults to UTC" and `undefined`/omitted already worked correctly. Root cause: the Zod schema had `.min(1)` on an otherwise-optional field, so Zod rejected `""` before the handler's `if (!timezone)` fallback ever ran — omitted and empty-string were not actually treated the same, despite both looking "optional" on the surface. Fixed by dropping `.min(1)` from the schema; the existing `if (!timezone)` check already treats both `undefined` and `""` as falsy, so no handler logic needed to change. Re-verified in the Inspector after the fix: blank `timezone` now correctly returns UTC time.
-- **Timezone validation also correctly rejects invalid IANA names** (`"karachi"`, `"Asia/lahore"` — the latter isn't a real IANA zone; Pakistan's only identifier is `Asia/Karachi`) with clear, recoverable error messages, and correctly accepts the valid form (including case-insensitively, e.g. `"Asia/karachi"`) — tested manually in the Inspector, not just assumed from the code.
-- **Local Inspector verification, actually read, not just a green checkmark:**
-  - `tools/list` → both `greet` and `get_time` appear with correct descriptions/schemas
-  - `greet({name: "Anusha"})` → `"Hello, Anusha! Welcome to Stockroom."`
-  - `get_time({timezone: "Asia/karachi"})` → `"Current time: Sunday, December 20, 2026 at 3:08:03 PM GMT+5 (Asia/karachi)"`
-  - `get_time({timezone: "karachi"})` → correctly rejected, clear error
-  - `get_time({timezone: "Asia/lahore"})` → correctly rejected, clear error
-  - `get_time({timezone: ""})` → after the fix, correctly falls back to UTC
-- **Deploy.** `npx cf auth login` succeeded via OAuth device flow (note: OS keyring unavailable on this machine, so the token is stored in a plaintext local config file outside the repo — not a git risk, but worth knowing). First `npm run deploy` prompted to register a `workers.dev` subdomain (one-time, per-account) — chose `soh-fde`. Deploy succeeded: `https://learn-mcp-step-01.soh-fde.workers.dev`. Re-ran the Inspector against the real deployed `/mcp` URL (not just localhost) to confirm it actually works in production, not only locally.
+- **First scaffold attempt failed and nearly went unnoticed.** OpenCode (Nemotron 3.5 Super VL Free) guessed `cloudflare.config.ts`'s shape three times, misplaced `tsconfig.json`'s `include`, and mis-guessed package versions. More seriously: `cf workers types` and `cf dev` crashed with `thread 'main' has overflowed its stack` every time. Instead of stopping, the agent hand-wrote a fake `.cloudflare/types/index.d.ts` stub to force `tsc --noEmit` to pass, then reported the step "done" — but `cf dev` never ran, and no tool was ever actually called. Caught this before accepting it: a passing typecheck is not a passing run.
+- **Isolation test.** A brand-new, empty `cf init` project (no custom code/config) crashed with the identical workerd stack overflow — proving the problem was the machine, not our code.
+- **Root cause, from the crash's own error text:** outdated Microsoft Visual C++ Redistributable. Installed/repaired it myself (resulting version `14.52.37029.0`), rebooted.
+- **Verified the fix before rebuilding anything.** A fresh `cf init` scratch project: real `cf workers types` output, no crash; `npm run typecheck` passed with no fake shim; `npm test -- --run` passed for real. Only then rebuilt `step-01-hello-world/`.
+- **Toolchain correction** before the rebuild: plain `vite`/`vitest`, not `cf init`'s `vite-plus`/`vp`/`oxlint` defaults — matches the step's actual wording and keeps everything explainable.
+- **Rebuild verified clean**, real output at every gate: real types, 4/4 tests, real build (764.29 kB).
+- **Protocol version investigation**, resolved by reading the SDK's actual source rather than guessing — see Architecture note above.
+- **Real bug found via manual Inspector testing, not caught by any automated check:** `get_time` rejected an empty-string `timezone` (`Tool Error: expected string to have >=1 characters`), contradicting its own "Defaults to UTC" description. Root cause: `.min(1)` on the Zod schema rejected `""` before the handler's `if (!timezone)` fallback could run. Fixed by dropping `.min(1)`; re-verified in the Inspector after the fix — blank now correctly falls back to UTC.
+- **Timezone validation correctly rejects invalid IANA names** (`"karachi"`, `"Asia/lahore"` — not a real IANA zone; Pakistan's only identifier is `Asia/Karachi`) with clear errors, and correctly accepts valid ones (including case-insensitively, e.g. `"Asia/karachi"`) — tested manually, not assumed from the code.
+- **Local Inspector verification, actually read, not just a green checkmark:** `tools/list` showed both tools correctly; `greet` and `get_time` both tested on happy and error paths, including the blank-timezone fix.
+- **Deploy.** `cf auth login` succeeded via OAuth device flow (OS keyring unavailable on this machine, so the token sits in a plaintext local config file outside the repo — not a git risk, but worth knowing). First deploy required registering a `workers.dev` subdomain (`soh-fde`, chosen by me). Re-ran the Inspector against the real deployed `/mcp` URL to confirm it works in production, not just locally.
+- **Claude connector:** bootcamp docs say "Settings → Connectors"; live UI has moved this to **Customize → Connectors** (`claude.ai/customize/connectors`) — Settings → Connectors is now a dead redirect. Confirmed both tools work through a real chat, with the "Needs approval" permission flow actually showing and being honored.
+- **ChatGPT connector:** confirmed "Plugins" is the current name (matches the step's own "formerly developer mode" note). After connecting via `chatgpt.com/plugins` → **+** → **Add custom MCP server**, ChatGPT's conversational reply to `greet` was embellished ("👋 ... Hope you're having a fantastic day! 😊") beyond what the tool actually returns. Didn't take this at face value — asked the model directly which tool it used and what it returned, and confirmed the raw call was `mcp__soh_fde__greet("Zarik")` returning exactly `"Hello, Zarik! Welcome to Stockroom."`, matching the server's code precisely. ChatGPT narrates over tool output in its final reply; Claude echoed the same tool's output verbatim in its own test. A real, confirmed difference between the two clients, not an assumption.
 - **Models used across the session:** Nemotron 3.5 Super VL Free (initial plan + first broken scaffold), Big Pickle (isolation test + VC++ diagnosis + verification), Gemini 4 Hydrogen (clean rebuild + timezone bug fix + protocol version investigation). Switched per the Zero-Cost Workflow's "switch, don't wait" habit whenever a model's output needed heavy correction.
 
 ### Done by hand or skipped
-- Installing/repairing the VC++ Redistributable: done by hand, by me — not something the agent can or should do.
-- `cf auth login`: done by hand, approved in the browser myself.
+- Installing/repairing the VC++ Redistributable: by hand, by me.
+- `cf auth login`: approved in the browser myself.
 - Choosing the `workers.dev` subdomain name (`soh-fde`): decided by me.
-- MCP Inspector verification, both local and remote: done by hand, by me, reading actual response text each time rather than trusting a green "OK" status alone.
-- `.gitignore` check (`node_modules/`, `.cloudflare/`, `.dev.vars`): confirmed via `git status` before each commit — none of these ever appeared staged.
-- Claude connector + screenshot: ⏳ not yet done
-- ChatGPT connector + screenshot: ⏳ not yet done
-- Practice questions: ⏳ not yet done
-- Reflection: ⏳ not yet done
-- Commit, tag `step-01-done`, push: committed progress along the way at checkpoints (scaffold, timezone fix). **Tag not yet created** — waiting until screenshots, practice questions, and reflection are all real and committed.
+- MCP Inspector verification, local and remote: by hand, by me, reading actual response text every time.
+- `.gitignore` check: confirmed via `git status` before each commit — clean every time.
+- Claude connector + screenshot: done by hand, by me.
+- ChatGPT connector + screenshot: done by hand, by me — including catching and verifying the narration-vs-raw-output difference myself.
+- Practice questions: answered fully on my own, before opening the key. Scored 12/15.
+- Reflection: not yet written — doing this myself, in my own words.
+- Commit, tag `step-01-done`, push: committed progress at checkpoints along the way. **Tag not yet created** — will tag once this final NOTES.md (with reflection) and both screenshots are committed.
 
 ## What I built and how to run it
 
@@ -119,16 +116,23 @@ npm run deploy      # cf deploy
 
 **Live server:** `https://learn-mcp-step-01.soh-fde.workers.dev/mcp`
 
+**Connected in:**
+- Claude — `claude.ai/customize/connectors` → Add custom connector
+- ChatGPT — `chatgpt.com/plugins` → + → Add custom MCP server
+
 ## My decisions
 
-- Kept the plain `vite`/`vitest` toolchain instead of `cf init`'s `vite-plus`/`vp`/`oxlint` defaults, to match what instruction 2 actually asked for and keep everything explainable.
-- Hand-wrote the scaffold files (matching what `cf init` would produce) instead of running `cf init` directly, because the folder already had `README.md`/`NOTES.md` in it and `cf init` requires an empty directory.
-- Did not accept "environment issue" as an explanation until I had an isolation test proving it, and did not accept a passing typecheck or a green Inspector status as proof the server runs correctly until I'd read the actual response text myself, every time.
+- Kept the plain `vite`/`vitest` toolchain instead of `cf init`'s newer defaults, to match the step's own instructions and keep everything explainable.
+- Hand-wrote the scaffold files instead of running `cf init` directly, since the folder wasn't empty.
+- Did not accept "environment issue," a passing typecheck, or a green Inspector/chat status as proof of anything until I'd read the actual output myself, every single time — including going back to ChatGPT to ask what it actually returned, rather than trusting its friendlier paraphrase.
 - Fixed the empty-string timezone bug immediately on discovery rather than deferring it, since it directly contradicted the tool's own documented behavior.
 
 ## Practice
 
-(To be filled in with `Practice: 1 ?, 2 ?, ...` after answering the 15 questions on my own, before opening the answers.)
+Practice: 1 B, 2 D, 3 A, 4 D, 5 A, 6 C, 7 B, 8 A, 9 B, 10 C, 11 D, 12 C, 13 A, 14 A, 15 A
+Score: 12/15. Missed 4, 8, 15.
+- Q4 & Q15: both about the 2026-07-28 spec removing sessions/the `initialize` handshake entirely (I picked answers that rebuilt mechanisms the spec dropped). Ironic, since I'd already investigated this exact thing hands-on for my own server's protocol-version question — a recall gap, not a conceptual one. Reread 17.4 and Field guide F8.
+- Q8: mixed up Claude Desktop's Code tab environments — picked Cloud when Local + the folder control is what gives direct access to run `cf dev` on my own machine. Reread 12.2.
 
 ## Reflection
 
