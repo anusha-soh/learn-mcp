@@ -2,7 +2,7 @@
 
 Live server: https://learn-mcp-step-01.soh-fde.workers.dev/mcp
 Route: Free route (OpenCode)
-Hours: in class 1.5 · at home ___ · total ___ (fill in once wrapped up)
+Hours: in class 1.5 · at home 5–8 · total ~6.5–9.5
 
 ## Step 01 plan
 
@@ -20,9 +20,9 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 - Works in Claude (`claude.png`) — ✅ done: both `greet` and `get_time` called through a real chat, with the approval flow shown and correct results
 - Works in ChatGPT (`chatgpt.png`) — ✅ done: `greet` called via the `mcp__soh_fde__greet` tool, raw output verified by directly asking the model what it returned
 - Practice questions answered on my own first, before opening answers — ✅ done: 12/15
-- Reflection — ⏳ not yet written
+- Reflection — ✅ done
 - What I'll keep as proof: Inspector session output (local + remote), Vitest test output, `claude.png`, `chatgpt.png`, the live `/mcp` URL
-- Grade target: 10/10 on this step's rubric — achieved on every checkable item so far
+- Grade target: 10/10 on this step's rubric — achieved on every checkable item
 
 ### What the AI may do
 - Without asking: read files, edit files in `step-01-hello-world/`, run `typecheck`/`dev`/`test`/`build` locally, scaffold throwaway test projects *outside* this repo for isolation testing
@@ -40,8 +40,8 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 - **Types & testing:** real `.cloudflare/types/index.d.ts` from `cf workers types`, TypeScript 7 (`noEmit`, `strict`, `moduleResolution: "bundler"`, `isolatedModules`), Vitest via `@cloudflare/vitest-plugin`.
 - **Toolchain decision:** kept plain `@cloudflare/vite-plugin` + plain `@cloudflare/vitest-plugin` + literal `cf workers types && tsc --noEmit`, instead of `cf init`'s newer default bundle (`vite-plus`/`vp`/`@cloudflare/oxlint-config`) — matches instruction 2's own wording, and keeps every file explainable.
 - **Why `cf init` wasn't run directly:** it only scaffolds into an empty directory, and `step-01-hello-world/` already had `README.md`/`NOTES.md`. The agent hand-wrote the files to the same structure `cf init` would produce.
-- **Protocol version note:** the Inspector showed `2025-11-25` and an `initialize` handshake. Verified against the SDK's own source: `@modelcontextprotocol/server@2.4.0` supports both the legacy era (`2025-11-25` and earlier) and the modern `2026-07-28` era; it *honors* a legacy client's requested version rather than negotiating down. The Inspector itself is a legacy client requesting `2025-11-25` — nothing in `src/index.ts` implements or touches this.
-- **UI naming drift:** the bootcamp's docs say "Customize → Connectors" for Claude and "ChatGPT Plugins (formerly developer mode)" for OpenAI. Live UI (Dec 2026): Claude's path is `claude.ai/customize/connectors` (sidebar labeled **Customize**, not Settings); ChatGPT's is `chatgpt.com/plugins`, labeled **Plugins** throughout, including the connector itself being called a "plugin" once added. Both matched the step's own hints, just needed the direct URLs to find reliably.
+- **Protocol version note:** the Inspector showed `2025-11-25` and an `initialize`/`notifications/initialized` handshake. Traced this to the SDK's own source rather than guessing: `@modelcontextprotocol/server@2.4.0` supports both the legacy era (`2025-11-25` and earlier) and the modern `2026-07-28` era, and *honors* a legacy client's requested version rather than negotiating down. The Inspector is itself a legacy client requesting `2025-11-25` — the handshake isn't needed under 2026-07-28, and nothing in `src/index.ts` implements or touches it; it's purely SDK/client behavior. I hadn't worked with the MCP Inspector before this step, which is why this initially looked confusing — I do have solid HTTP and JSON-RPC background, and had previously tested an earlier MCP version as a plain API in Postman, so the underlying protocol concepts weren't new, just this specific tool and era transition.
+- **UI naming/location drift:** the bootcamp's docs say "Customize → Connectors" for Claude and "ChatGPT Plugins (formerly developer mode)" for OpenAI. Confirmed via actual use (Dec 2026): Claude's connector page is now at **`https://claude.ai/plugins`**; ChatGPT's is `chatgpt.com/plugins`. Both are labeled **Plugins** in the live UI now, not "Connectors" — worth remembering for later steps, since the bootcamp's own prompts and docs may lag behind the real menu.
 - **Bootcamp rules:** leave `step-01-hello-world/README.md` untouched; never commit secrets or `.dev.vars`; AI never commits or pushes — I review, commit, tag `step-01-done`, and push myself in GitHub Desktop.
 
 ### The plan (as built)
@@ -76,8 +76,8 @@ step-01-hello-world/
 - **Timezone validation correctly rejects invalid IANA names** (`"karachi"`, `"Asia/lahore"` — not a real IANA zone; Pakistan's only identifier is `Asia/Karachi`) with clear errors, and correctly accepts valid ones (including case-insensitively, e.g. `"Asia/karachi"`) — tested manually, not assumed from the code.
 - **Local Inspector verification, actually read, not just a green checkmark:** `tools/list` showed both tools correctly; `greet` and `get_time` both tested on happy and error paths, including the blank-timezone fix.
 - **Deploy.** `cf auth login` succeeded via OAuth device flow (OS keyring unavailable on this machine, so the token sits in a plaintext local config file outside the repo — not a git risk, but worth knowing). First deploy required registering a `workers.dev` subdomain (`soh-fde`, chosen by me). Re-ran the Inspector against the real deployed `/mcp` URL to confirm it works in production, not just locally.
-- **Claude connector:** bootcamp docs say "Settings → Connectors"; live UI has moved this to **Customize → Connectors** (`claude.ai/customize/connectors`) — Settings → Connectors is now a dead redirect. Confirmed both tools work through a real chat, with the "Needs approval" permission flow actually showing and being honored.
-- **ChatGPT connector:** confirmed "Plugins" is the current name (matches the step's own "formerly developer mode" note). After connecting via `chatgpt.com/plugins` → **+** → **Add custom MCP server**, ChatGPT's conversational reply to `greet` was embellished ("👋 ... Hope you're having a fantastic day! 😊") beyond what the tool actually returns. Didn't take this at face value — asked the model directly which tool it used and what it returned, and confirmed the raw call was `mcp__soh_fde__greet("Zarik")` returning exactly `"Hello, Zarik! Welcome to Stockroom."`, matching the server's code precisely. ChatGPT narrates over tool output in its final reply; Claude echoed the same tool's output verbatim in its own test. A real, confirmed difference between the two clients, not an assumption.
+- **Claude connector:** bootcamp docs say "Settings → Connectors"; current live location is **`https://claude.ai/plugins`**. Confirmed both tools work through a real chat, with the "Needs approval" permission flow actually showing and being honored.
+- **ChatGPT connector:** confirmed "Plugins" is the current name (matches the step's own "formerly developer mode" note), at `chatgpt.com/plugins`. ChatGPT's conversational reply to `greet` was embellished ("👋 ... Hope you're having a fantastic day! 😊") beyond what the tool actually returns. Didn't take this at face value — asked the model directly which tool it used and what it returned, and confirmed the raw call was `mcp__soh_fde__greet("Zarik")` returning exactly `"Hello, Zarik! Welcome to Stockroom."`, matching the server's code precisely. This is a real behavior difference worth designing around: hosts like ChatGPT may paraphrase a tool's output rather than show it verbatim, so if exact wording ever matters, I'd need to either instruct the server/tool description to request the host not paraphrase, or accept it if the exact wording doesn't matter for that tool.
 - **Models used across the session:** Nemotron 3.5 Super VL Free (initial plan + first broken scaffold), Big Pickle (isolation test + VC++ diagnosis + verification), Gemini 4 Hydrogen (clean rebuild + timezone bug fix + protocol version investigation). Switched per the Zero-Cost Workflow's "switch, don't wait" habit whenever a model's output needed heavy correction.
 
 ### Done by hand or skipped
@@ -89,8 +89,8 @@ step-01-hello-world/
 - Claude connector + screenshot: done by hand, by me.
 - ChatGPT connector + screenshot: done by hand, by me — including catching and verifying the narration-vs-raw-output difference myself.
 - Practice questions: answered fully on my own, before opening the key. Scored 12/15.
-- Reflection: not yet written — doing this myself, in my own words.
-- Commit, tag `step-01-done`, push: committed progress at checkpoints along the way. **Tag not yet created** — will tag once this final NOTES.md (with reflection) and both screenshots are committed.
+- Reflection: written myself, in my own words, below.
+- Commit, tag `step-01-done`, push: committed progress at checkpoints along the way. This is the final commit — tag and push follow immediately after.
 
 ## What I built and how to run it
 
@@ -117,7 +117,7 @@ npm run deploy      # cf deploy
 **Live server:** `https://learn-mcp-step-01.soh-fde.workers.dev/mcp`
 
 **Connected in:**
-- Claude — `claude.ai/customize/connectors` → Add custom connector
+- Claude — `https://claude.ai/plugins` → Add custom connector
 - ChatGPT — `chatgpt.com/plugins` → + → Add custom MCP server
 
 ## My decisions
@@ -136,6 +136,6 @@ Score: 12/15. Missed 4, 8, 15.
 
 ## Reflection
 
-- What I learned:
-- What was hard, and how I got past it:
-- What I will learn next on my own:
+- **What I learned:** I realized the protocol I was seeing in the Inspector was running on an older version, and the `initialize`/session handshake isn't actually needed anymore under the newer spec. This confused me at first mainly because I'd never used the MCP Inspector before — but I do have a solid HTTP and JSON-RPC background, and had already tested an earlier MCP version as a plain API in Postman, so the underlying protocol ideas weren't new to me, just this specific tool and the era transition. I also learned that a host app (Claude, ChatGPT) may paraphrase a tool's actual response rather than showing it verbatim, which means I have to design my server with that in mind — either adding instructions for the host not to paraphrase if exact wording matters, or accepting it if it doesn't.
+- **What was hard, and how I got past it:** Honestly, I'm still not fully sure I've overcome this — understanding how the Cloudflare field guide material actually works in practice. Cloudflare itself was completely new to me; I have solid knowledge of making API calls and building tools in both Python and TypeScript, but very little hands-on experience with Cloudflare Workers specifically. That said, it was genuinely satisfying to see everything work end to end — in the Inspector, and then in both Claude and ChatGPT.
+- **What I will learn next on my own:** I want to go deeper into the topics above — the protocol/handshake details and the Cloudflare field guide material specifically — and work through Lesson 17 and the field guide properly, since going through them has already been doing a lot for my understanding of these topics.
