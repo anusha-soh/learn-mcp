@@ -90,6 +90,7 @@ describe("step-01-hello-world MCP server", () => {
 			method: "tools/call",
 			params: { name: "get_time", arguments: {} },
 		});
+		expect(utcRes.result).toBeDefined();
 		expect(utcRes.result?.isError).not.toBe(true);
 		expect(utcRes.result?.content?.[0]?.text).toContain("(UTC)");
 
@@ -99,6 +100,7 @@ describe("step-01-hello-world MCP server", () => {
 			method: "tools/call",
 			params: { name: "get_time", arguments: { timezone: "Asia/Karachi" } },
 		});
+		expect(khiRes.result).toBeDefined();
 		expect(khiRes.result?.isError).not.toBe(true);
 		expect(khiRes.result?.content?.[0]?.text).toContain("(Asia/Karachi)");
 
@@ -108,7 +110,20 @@ describe("step-01-hello-world MCP server", () => {
 			method: "tools/call",
 			params: { name: "get_time", arguments: { timezone: "Invalid/Zone" } },
 		});
+		expect(badRes.result).toBeDefined();
 		expect(badRes.result?.isError).toBe(true);
 		expect(badRes.result?.content?.[0]?.text).toContain("Unknown IANA timezone");
+	});
+
+	it("falls back to UTC when timezone is blank", async () => {
+		const blankRes = await postMcp({
+			jsonrpc: "2.0",
+			id: 103,
+			method: "tools/call",
+			params: { name: "get_time", arguments: { timezone: "" } },
+		});
+		expect(blankRes.result).toBeDefined();
+		expect(blankRes.result?.isError).not.toBe(true);
+		expect(blankRes.result?.content?.[0]?.text).toContain("(UTC)");
 	});
 });
