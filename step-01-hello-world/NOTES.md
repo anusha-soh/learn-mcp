@@ -1,7 +1,8 @@
 # Step 01 notes: Hello World: A Minimal Remote MCP Server on Cloudflare
 
 Live server: https://learn-mcp-step-01.soh-fde.workers.dev/mcp
-Route: Free route (OpenCode)
+Route: Semester edition
+AI workflow: Free route (OpenCode), per the Quratulain Zero-Cost AI Workflow
 Hours: in class 1.5 · at home 5–8 · total ~6.5–9.5
 
 ## Step 01 plan
@@ -22,7 +23,6 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 - Practice questions answered on my own first, before opening answers — ✅ done: 12/15
 - Reflection — ✅ done
 - What I'll keep as proof: Inspector session output (local + remote), Vitest test output, `claude.png`, `chatgpt.png`, the live `/mcp` URL
-- Grade target: 10/10 on this step's rubric — achieved on every checkable item
 
 ### What the AI may do
 - Without asking: read files, edit files in `step-01-hello-world/`, run `typecheck`/`dev`/`test`/`build` locally, scaffold throwaway test projects *outside* this repo for isolation testing
@@ -33,7 +33,7 @@ A minimal, stateless remote MCP server in TypeScript on Cloudflare Workers over 
 ### Architecture & stack constraints
 - **Transport & endpoint:** Streamable HTTP at `/mcp` (404 on other paths), no auth.
 - **MCP handler lifetime:** `createMcpHandler` from `agents/mcp/server` created **once at module level**.
-- **Per-request server lifetime:** the factory builds a **fresh `McpServer`** (`@modelcontextprotocol/server@2.4.0`, matching `agents@0.37.1`'s peer dependency — never v1 `@modelcontextprotocol/sdk`) and registers `greet` and `get_time` on every request. Zero request state in module scope — confirmed by the concurrency test.
+- **Per-request server lifetime:** the factory builds a **fresh `McpServer`** (`@modelcontextprotocol/server@2.4.0`, matching `agents@0.37.1`'s peer dependency — never v1 `@modelcontextprotocol/sdk`) and registers `greet` and `get_time` on every request. Zero request state in module scope — the real evidence is the factory pattern in the code itself (fresh McpServer built per request); the 20-concurrent-request test confirms greet's replies don't cross-contaminate, which is consistent with that design but isn't on its own proof of it.
 - **Schemas:** Zod 4 (`z.object(...)`). `get_time`'s `timezone` is `z.string().trim().optional()` (no `.min(1)` — see Problems and fixes for why).
 - **Cloudflare CLI & config:** `cf ^1.2.0`, `cloudflare.config.ts` (`worker.name: "learn-mcp-step-01"`, `compatibilityDate: "2026-12-20"` in UTC), no `nodejs_compat` flag.
 - **Workers.dev subdomain:** `soh-fde` — shared across all future steps' Workers.
