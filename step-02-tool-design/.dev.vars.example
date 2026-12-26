@@ -1,0 +1,2 @@
+# Copy to .dev.vars for local secrets. Never commit .dev.vars.
+# Step 02 uses no auth or API secrets yet.
