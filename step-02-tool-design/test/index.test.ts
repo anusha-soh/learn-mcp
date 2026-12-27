@@ -300,7 +300,9 @@ describe("step-02-tool-design notes MCP server", () => {
 		expect(expectToolError(badSort)).toContain('must be "newest" or "oldest"');
 
 		const badCursor = await callTool("list_notes", { cursor: "page-two" });
-		expect(expectToolError(badCursor)).toContain("digits-only value returned by a previous list_notes call");
+		expect(expectToolError(badCursor)).toContain(
+			"cursor value returned by a previous list_notes call",
+		);
 
 		// None of the invalid calls reached a handler, so nothing was saved.
 		const stored = await env.NOTES.list();
@@ -325,10 +327,10 @@ describe("step-02-tool-design notes MCP server", () => {
 				{ id: second.id, title: second.title, createdAt: second.createdAt },
 			],
 			total: 3,
-			nextCursor: "2",
+			nextCursor: "newest:2",
 		});
-		const cursor = textOf(pageOne).match(/cursor "(\d+)"/)?.[1];
-		expect(cursor).toBe("2");
+		const cursor = textOf(pageOne).match(/cursor "([^"]+)"/)?.[1];
+		expect(cursor).toBe("newest:2");
 
 		const pageTwo = await callTool("list_notes", { limit: 2, cursor });
 		expect(textOf(pageTwo)).toContain("Notes 3-3 of 3 (newest first)");
@@ -340,18 +342,49 @@ describe("step-02-tool-design notes MCP server", () => {
 			nextCursor: null,
 		});
 
-		const oldest = await callTool("list_notes", { sort: "oldest" });
-		const oldestText = textOf(oldest);
-		expect(oldestText).toContain("oldest first");
-		expect(oldestText.indexOf(first.id)).toBeLessThan(oldestText.indexOf(third.id));
-		expect(oldest.result?.structuredContent?.notes?.map((note) => note.id)).toEqual([
+		// The cursor carries its sort order, so oldest-first paging stays
+		// oldest-first even when the next call omits `sort`.
+		const oldestPageOne = await callTool("list_notes", { limit: 2, sort: "oldest" });
+		const oldestText = textOf(oldestPageOne);
+		expect(oldestText).toContain("Notes 1-2 of 3 (oldest first)");
+		expect(oldestPageOne.result?.structuredContent?.notes?.map((note) => note.id)).toEqual([
 			first.id,
 			second.id,
-			third.id,
 		]);
-		expect(oldest.result?.structuredContent?.nextCursor).toBeNull();
+		expect(oldestPageOne.result?.structuredContent?.nextCursor).toBe("oldest:2");
+		const oldestCursor = oldestPageOne.result?.structuredContent?.nextCursor;
+		expect(oldestCursor).toBe("oldest:2");
 
-		const pastEnd = await callTool("list_notes", { cursor: "99" });
+		// Switching sort while reusing a cursor is refused with a clear fix.
+		const mismatchedSort = await callTool("list_notes", {
+			limit: 2,
+			cursor: oldestCursor,
+			sort: "newest",
+		});
+		const mismatchText = expectToolError(mismatchedSort);
+		expect(mismatchText).toContain('for "oldest" order, not "newest"');
+		expect(mismatchText).toContain("Omit sort");
+		expect(mismatchText).toContain("omit the cursor");
+
+		const oldestPageTwo = await callTool("list_notes", { limit: 2, cursor: oldestCursor });
+		expect(textOf(oldestPageTwo)).toContain("Notes 3-3 of 3 (oldest first)");
+		expect(textOf(oldestPageTwo)).toContain(third.id);
+		expect(oldestPageTwo.result?.structuredContent).toEqual({
+			notes: [{ id: third.id, title: third.title, createdAt: third.createdAt }],
+			total: 3,
+			nextCursor: null,
+		});
+
+		const matchingSort = await callTool("list_notes", {
+			limit: 2,
+			cursor: "newest:2",
+			sort: "newest",
+		});
+		expect(matchingSort.result?.structuredContent?.notes).toEqual([
+			{ id: first.id, title: first.title, createdAt: first.createdAt },
+		]);
+
+		const pastEnd = await callTool("list_notes", { cursor: "newest:99" });
 		const pastEndText = expectToolError(pastEnd);
 		expect(pastEndText).toContain("past the end");
 		expect(pastEndText).toContain("without a cursor");

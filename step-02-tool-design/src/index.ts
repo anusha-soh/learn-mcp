@@ -8,6 +8,8 @@ const NOTE_TITLE_MAX = 120;
 const NOTE_CONTENT_MAX = 10_000;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 50;
+const SORT_ORDERS = ["newest", "oldest"] as const;
+type SortOrder = (typeof SORT_ORDERS)[number];
 
 // Stored note shape. Tool inputs are validated by Zod below; this schema checks
 // what comes back out of KV before the handlers trust it.
@@ -64,6 +66,18 @@ function toolError(text: string): ToolErrorResult {
 	return { isError: true, content: [{ type: "text", text }] };
 }
 
+// The cursor carries both the sort order and the offset, so continuing a
+// paginated list keeps the order the first page was sorted in.
+function encodeCursor(sort: SortOrder, offset: number): string {
+	return `${sort}:${offset}`;
+}
+
+function decodeCursor(cursor: string): { sort: SortOrder; offset: number } {
+	const [rawSort, rawOffset] = cursor.split(":");
+	const sort = rawSort === "oldest" ? "oldest" : "newest";
+	return { sort, offset: Number.parseInt(rawOffset ?? "0", 10) };
+}
+
 async function readNote(id: string): Promise<Note | null> {
 	const raw = await env.NOTES.get(noteKey(id));
 	if (raw === null) {
@@ -105,18 +119,20 @@ function createServer(): McpServer {
 				cursor: z
 					.string({ error: "must be text" })
 					.regex(
-						/^\d+$/,
-						"must be the digits-only value returned by a previous list_notes call; omit it for the first page",
+						/^(?:newest|oldest):\d+$/,
+						"must be a cursor value returned by a previous list_notes call; omit it for the first page",
 					)
-					.max(6, "is longer than any value list_notes returns; omit it or use the exact value returned")
+					.max(20, "is longer than any value list_notes returns; omit it or use the exact value returned")
 					.optional()
 					.describe(
-						"Opaque cursor from the previous list_notes result to fetch the next page. Omit it for the first page.",
+						"Opaque cursor from the previous list_notes result to fetch the next page. It carries its sort order; omit sort when continuing a paginated list. Omit the cursor for the first page.",
 					),
 				sort: z
-					.enum(["newest", "oldest"], { error: 'must be "newest" or "oldest"' })
-					.default("newest")
-					.describe("Order by creation time: newest first (default) or oldest first."),
+					.enum(SORT_ORDERS, { error: 'must be "newest" or "oldest"' })
+					.optional()
+					.describe(
+						'Order by creation time: "newest" (default) or "oldest". When continuing with a cursor, omit sort or pass the same order used on the first page.',
+					),
 			}),
 			outputSchema: ListNotesOutputSchema,
 			annotations: {
@@ -128,6 +144,14 @@ function createServer(): McpServer {
 			},
 		},
 		async ({ limit, cursor, sort }) => {
+			const parsedCursor = cursor ? decodeCursor(cursor) : null;
+			if (parsedCursor && sort !== undefined && sort !== parsedCursor.sort) {
+				return toolError(
+					`Cursor "${cursor}" is for "${parsedCursor.sort}" order, not "${sort}". Omit sort or pass "${parsedCursor.sort}" with this cursor, or omit the cursor to start a new list.`,
+				);
+			}
+			const effectiveSort: SortOrder = parsedCursor ? parsedCursor.sort : (sort ?? "newest");
+
 			const summaries: NoteSummary[] = [];
 			let kvCursor: string | undefined;
 
@@ -154,13 +178,16 @@ function createServer(): McpServer {
 
 			const sorted = summaries.sort((a, b) => {
 				const byDate =
-					sort === "newest"
+					effectiveSort === "newest"
 						? b.createdAt.localeCompare(a.createdAt)
 						: a.createdAt.localeCompare(b.createdAt);
-				return byDate || (sort === "newest" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id));
+				return (
+					byDate ||
+					(effectiveSort === "newest" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id))
+				);
 			});
 
-			const start = cursor ? Number.parseInt(cursor, 10) : 0;
+			const start = parsedCursor ? parsedCursor.offset : 0;
 			if (start > sorted.length) {
 				return toolError(
 					`Cursor "${cursor}" is past the end of the notes list. Call list_notes without a cursor to start from the first page.`,
@@ -185,8 +212,8 @@ function createServer(): McpServer {
 
 			const pageNotes = sorted.slice(start, start + limit);
 			const end = start + pageNotes.length;
-			const nextCursor = end < sorted.length ? String(end) : null;
-			const orderLabel = sort === "newest" ? "newest first" : "oldest first";
+			const nextCursor = end < sorted.length ? encodeCursor(effectiveSort, end) : null;
+			const orderLabel = effectiveSort === "newest" ? "newest first" : "oldest first";
 			const lines = pageNotes.map(
 				(note) => `- ${note.id}: "${note.title}" (created ${note.createdAt})`,
 			);

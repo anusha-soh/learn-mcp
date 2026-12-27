@@ -32,7 +32,7 @@ Hours: in class ___ · at home ___ · total ___
 
 <Which model I used, what failed (the exact error or wrong figure), and what fixed it.>
 
-- **Deferred: `list_notes` pagination cursor does not remember its sort order.** The cursor is currently just an offset, so switching `sort` between paginated calls with the same cursor can return mismatched notes. Not fixed yet — the planned fix (encode sort and offset together in the cursor) is understood but deferred until after instructions 4–6. Will revisit before tagging `step-02-done`.
+- **Fixed: `list_notes` pagination cursor did not remember its sort order.** The cursor was only an offset, so switching `sort` between paginated calls with the same cursor could return mismatched notes. Deferred until after instructions 4–6, then fixed: the cursor now encodes sort and offset (for example `newest:2` or `oldest:2`), continuing with a cursor keeps its saved sort even when `sort` is omitted, and an explicit conflicting `sort` returns a recoverable `isError` telling the model to omit `sort`, pass the cursor's order, or omit the cursor to start again.
 
 ### Done by hand or skipped
 
@@ -88,7 +88,7 @@ npx cf kv namespaces create --title learn-mcp-step-02-notes
 
 | Tool | Input schema | What it does |
 | --- | --- | --- |
-| `list_notes` | `limit` int 1–50, default 20; `cursor` optional digits string (max 6); `sort` enum `"newest" \| "oldest"`, default `"newest"` | Returns summaries (ID, title, createdAt) only, sorted and paginated, with a next cursor when more notes remain. |
+| `list_notes` | `limit` int 1–50, default 20; `cursor` optional `<sort>:<offset>` token from the previous page (max 20); `sort` enum `"newest" \| "oldest"`, default `"newest"` | Returns summaries (ID, title, createdAt) only, sorted and paginated, with a next cursor when more notes remain. |
 | `get_note` | `id` UUID (required) | Returns one note's title, full content and createdAt; returns `isError` suggesting `list_notes` when the ID is missing. |
 | `create_note` | `title` trimmed 1–120 chars; `content` trimmed 1–10,000 chars | Saves a new note in KV and returns its ID for follow-up calls. |
 | `delete_note` | `id` UUID (required) | Permanently removes a note; checks the note exists first and returns a clear `isError` when it does not. |
@@ -97,7 +97,7 @@ Every parameter has `.describe()`, and each tool description says what it return
 
 **Checks.** `npm run typecheck` passed, `npm test` passed (7 tests: tool list, create/get/list/delete round trip, KV persistence, missing-note errors, schema rejections, sorting/pagination, 20 concurrent creates), and `npm run build` succeeded.
 
-**Cursor issue recorded under Problems and fixes:** the cursor is only an offset and does not remember its `sort` value; fix deferred until after instructions 4–6.
+**Cursor issue recorded under Problems and fixes:** the cursor was originally only an offset and did not remember its `sort` value; fixed after instruction 6 (see below).
 
 ## Structured output and annotations (instruction 4)
 
@@ -150,6 +150,17 @@ Wrote a deliberately badly designed version of `get_note` in [`src/bad-tool-exam
 The short comparison in [`bad-vs-good-comparison.md`](bad-vs-good-comparison.md) sets the bad `notes` tool next to the good `get_note` and explains why the good one gets called correctly more often: its name matches the user's words in on-demand tool search; its description states what it returns and when to use it (and to call `list_notes` when the ID is unknown); its schema requires a UUID and refuses bad input with an actionable error before the handler runs; it returns structured content plus readable text; and its missing-note error is a recoverable `isError` result rather than an ordinary `"error"` string. Annotations help the host label and approve the tool but are not the main selection driver. This is a design comparison, not a benchmark; instruction 7 tests selection in Claude and ChatGPT.
 
 **Checks (instruction 6).** `npm run typecheck` passed with the bad tool file included, `npm test` passed 7/7 (including the test that `/mcp` lists only `list_notes`, `get_note`, `create_note` and `delete_note`), and `npm run build` succeeded without bundling the unimported bad-tool file.
+
+## Cursor/sort fix (after instruction 6)
+
+Fixed the deferred `list_notes` cursor bug before deploying in instruction 7:
+
+- `nextCursor` now encodes the sort order and offset, for example `newest:2` or `oldest:2`, and the `cursor` input schema accepts that format with an actionable error for anything else.
+- `list_notes` reads the saved order from the cursor, so a next page continues in the same order even when the next call omits `sort` (the cursor's order becomes the effective order).
+- If a call passes both a cursor and a different explicit `sort`, it returns an `isError` tool result explaining the mismatch and how to recover: omit `sort`, pass the cursor's order, or omit the cursor to start a new list. `sort` now shows its default in the description rather than as a Zod default so the handler can tell "omitted" from "explicit different order".
+- Expanded the pagination test: it checks `newest:2` / `oldest:2` cursors, oldest-first paging with `sort` omitted on page two, matching explicit sort, the conflicting-sort error, and a past-end cursor.
+
+**Checks.** `npm run typecheck` passed, `npm test` passed 7/7, and `npm run build` succeeded.
 
 ## What I built and how to run it
 
