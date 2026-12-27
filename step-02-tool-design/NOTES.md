@@ -162,6 +162,22 @@ Fixed the deferred `list_notes` cursor bug before deploying in instruction 7:
 
 **Checks.** `npm run typecheck` passed, `npm test` passed 7/7, and `npm run build` succeeded.
 
+## Deploy and tool selection (instruction 7)
+
+Deployed `learn-mcp-step-02` to Cloudflare Workers at `https://learn-mcp-step-02.soh-fde.workers.dev/mcp` (version ID `ecf7a9ef-93c5-4771-9964-7a55b8ed7f07`). Verified the live `/mcp` endpoint answered `tools/list` with the four notes tools, their schemas, descriptions and annotations.
+
+Tool selection tests in Claude (ChatGPT next) with natural, tool-name-free prompts:
+
+- **Prompt 1** ("Save a note called ..."): `create_note` ✓
+- **Prompt 2** ("What notes have I saved so far?"): `list_notes` ✓
+- **Prompt 3** ("Read me the full note about ..."): `get_note` ✓ on a fresh-chat retry, chaining `list_notes` to find the note ID first ✓
+- **Prompt 4** ("Make a quick note ..."): `create_note` ✓
+- **Prompt 5** ("Delete the note I just added ..."): `delete_note` ✓
+
+All four tools were picked correctly in Claude on natural phrasing with no tool names. No name or opening-description changes were needed.
+
+**Confirmation prompts in Claude.** Claude asked for confirmation before every tool call, including the read-only `list_notes` and `get_note` calls, not only `delete_note`. This suggests Claude was applying a blanket approval requirement for this unapproved/custom connector rather than treating the tools differently based only on `readOnlyHint` and `destructiveHint`. It fits the spec's warning that annotations are advisory hints, not a security boundary the host must enforce per tool: the host's connector approval policy controlled the prompts here, even though the annotations were set correctly.
+
 ## What I built and how to run it
 
 <In your own words: what this step added to the server and the commands to run it.>
