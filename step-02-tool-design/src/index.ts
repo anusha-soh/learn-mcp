@@ -1,10 +1,52 @@
+import { env } from "cloudflare:workers";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
+const NOTE_PREFIX = "note:";
+const NOTE_TITLE_MAX = 120;
+const NOTE_CONTENT_MAX = 10_000;
+const DEFAULT_LIST_LIMIT = 20;
+const MAX_LIST_LIMIT = 50;
+
+// Stored note shape. Tool inputs are validated by Zod below; this schema checks
+// what comes back out of KV before the handlers trust it.
+const NoteSchema = z.object({
+	id: z.uuid(),
+	title: z.string(),
+	content: z.string(),
+	createdAt: z.string(),
+});
+type Note = z.infer<typeof NoteSchema>;
+
+// Only the title and creation time are copied into KV metadata, so list_notes
+// can return short summaries without reading every note's content.
+const NoteMetadataSchema = z.object({
+	title: z.string(),
+	createdAt: z.string(),
+});
+
+function noteKey(id: string): string {
+	return `${NOTE_PREFIX}${id}`;
+}
+
+async function readNote(id: string): Promise<Note | null> {
+	const raw = await env.NOTES.get(noteKey(id));
+	if (raw === null) {
+		return null;
+	}
+	try {
+		const parsed = NoteSchema.safeParse(JSON.parse(raw));
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Build a fresh MCP server per request so no request or client state
  * can ever be shared across concurrent requests in the same Worker isolate.
+ * Notes live in Workers KV (the NOTES binding), not in Worker memory.
  */
 function createServer(): McpServer {
 	const server = new McpServer({
@@ -13,80 +55,221 @@ function createServer(): McpServer {
 	});
 
 	server.registerTool(
-		"greet",
-		{
-			description: "Return a friendly Stockroom greeting for a person by name.",
-			inputSchema: z.object({
-				name: z.string().trim().min(1).describe("The person's name to greet."),
-			}),
-			annotations: {
-				readOnlyHint: true,
-			},
-		},
-		async ({ name }) => ({
-			content: [
-				{
-					type: "text",
-					text: `Hello, ${name}! Welcome to Stockroom.`,
-				},
-			],
-		}),
-	);
-
-	server.registerTool(
-		"get_time",
+		"list_notes",
 		{
 			description:
-				"Return the current date and time in UTC or in a specified IANA time zone.",
+				"List saved notes as short summaries (ID, title and creation time), without their full content. Use when the user asks what notes exist or needs to find a note's ID. Call get_note to read a note's full content.",
 			inputSchema: z.object({
-				timezone: z
+				limit: z
+					.number()
+					.int()
+					.min(1)
+					.max(MAX_LIST_LIMIT)
+					.default(DEFAULT_LIST_LIMIT)
+					.describe("How many notes to return on this page (1-50). Defaults to 20."),
+				cursor: z
 					.string()
-					.trim()
+					.regex(/^\d+$/, "cursor must be a value returned by list_notes")
+					.max(6)
 					.optional()
-					.describe("Optional IANA time zone (for example, Asia/Karachi). Defaults to UTC."),
+					.describe(
+						"Opaque cursor from the previous list_notes result to fetch the next page. Omit it for the first page.",
+					),
+				sort: z
+					.enum(["newest", "oldest"])
+					.default("newest")
+					.describe("Order by creation time: newest first (default) or oldest first."),
 			}),
-			annotations: {
-				readOnlyHint: true,
-			},
 		},
-		async ({ timezone }) => {
-			const now = new Date();
-			if (!timezone) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Current time: ${now.toUTCString()} (UTC)`,
-						},
-					],
-				};
-			}
+		async ({ limit, cursor, sort }) => {
+			const summaries: Array<{ id: string; title: string; createdAt: string }> = [];
+			let kvCursor: string | undefined;
 
-			try {
-				const formatted = new Intl.DateTimeFormat("en-US", {
-					timeZone: timezone,
-					dateStyle: "full",
-					timeStyle: "long",
-				}).format(now);
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Current time: ${formatted} (${timezone})`,
-						},
-					],
-				};
-			} catch {
+			// KV lists keys in key order, not creation order, so gather the
+			// summaries (metadata only) and sort them here. The notes demo has a
+			// small number of notes; step 5 moves this to a real database.
+			do {
+				const page = await env.NOTES.list({
+					prefix: NOTE_PREFIX,
+					cursor: kvCursor,
+					limit: 1000,
+				});
+				for (const key of page.keys) {
+					const metadata = NoteMetadataSchema.safeParse(key.metadata);
+					if (metadata.success) {
+						summaries.push({
+							id: key.name.slice(NOTE_PREFIX.length),
+							...metadata.data,
+						});
+					}
+				}
+				kvCursor = page.list_complete ? undefined : page.cursor;
+			} while (kvCursor);
+
+			const sorted = summaries.sort((a, b) => {
+				const byDate =
+					sort === "newest"
+						? b.createdAt.localeCompare(a.createdAt)
+						: a.createdAt.localeCompare(b.createdAt);
+				return byDate || (sort === "newest" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id));
+			});
+
+			const start = cursor ? Number.parseInt(cursor, 10) : 0;
+			if (start > sorted.length) {
 				return {
 					isError: true,
 					content: [
 						{
 							type: "text",
-							text: `Unknown IANA timezone "${timezone}". Pass a valid IANA name like "Asia/Karachi" or "America/New_York", or omit timezone for UTC.`,
+							text: `Cursor "${cursor}" is past the end of the notes list. Call list_notes without a cursor to start from the first page.`,
 						},
 					],
 				};
 			}
+
+			if (sorted.length === 0) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: "No notes yet. Use create_note to save the first one.",
+						},
+					],
+				};
+			}
+
+			const pageNotes = sorted.slice(start, start + limit);
+			const end = start + pageNotes.length;
+			const nextCursor = end < sorted.length ? String(end) : undefined;
+			const orderLabel = sort === "newest" ? "newest first" : "oldest first";
+			const lines = pageNotes.map(
+				(note) => `- ${note.id}: "${note.title}" (created ${note.createdAt})`,
+			);
+			const footer = nextCursor
+				? `\nMore notes are available. Call list_notes with cursor "${nextCursor}" for the next page.`
+				: "";
+
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Notes ${start + 1}-${end} of ${sorted.length} (${orderLabel}):\n${lines.join("\n")}${footer}`,
+					},
+				],
+			};
+		},
+	);
+
+	server.registerTool(
+		"get_note",
+		{
+			description:
+				"Read one saved note's title, full content and creation time by its ID. Use when the user asks to open, show or read a specific note and you have its ID from list_notes or create_note. If you do not know the ID, call list_notes first.",
+			inputSchema: z.object({
+				id: z.uuid().describe("The note's ID, as returned by list_notes or create_note."),
+			}),
+		},
+		async ({ id }) => {
+			const note = await readNote(id);
+			if (!note) {
+				return {
+					isError: true,
+					content: [
+						{
+							type: "text",
+							text: `No note found with ID "${id}". Call list_notes to see which notes exist and get a valid ID.`,
+						},
+					],
+				};
+			}
+
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Note "${note.title}" (ID ${note.id}, created ${note.createdAt}):\n${note.content}`,
+					},
+				],
+			};
+		},
+	);
+
+	server.registerTool(
+		"create_note",
+		{
+			description:
+				"Save a new note with a short title and the note's content. Use when the user wants to record or remember information. Returns the new note's ID for follow-up calls such as get_note or delete_note.",
+			inputSchema: z.object({
+				title: z
+					.string()
+					.trim()
+					.min(1)
+					.max(NOTE_TITLE_MAX)
+					.describe("Short title for the note, such as the customer and topic. 1-120 characters."),
+				content: z
+					.string()
+					.trim()
+					.min(1)
+					.max(NOTE_CONTENT_MAX)
+					.describe("The note's full text to save. 1-10,000 characters."),
+			}),
+		},
+		async ({ title, content }) => {
+			const note: Note = {
+				id: crypto.randomUUID(),
+				title,
+				content,
+				createdAt: new Date().toISOString(),
+			};
+
+			await env.NOTES.put(noteKey(note.id), JSON.stringify(note), {
+				metadata: { title: note.title, createdAt: note.createdAt },
+			});
+
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Created note "${note.title}" with ID ${note.id}. Use get_note to read it or delete_note to remove it.`,
+					},
+				],
+			};
+		},
+	);
+
+	server.registerTool(
+		"delete_note",
+		{
+			description:
+				"Permanently delete one saved note by its ID. Use only when the user clearly asks to delete or remove a specific note. If you do not know the note's ID, call list_notes first and confirm which note matches.",
+			inputSchema: z.object({
+				id: z.uuid().describe("The ID of the note to delete, as returned by list_notes or create_note."),
+			}),
+		},
+		async ({ id }) => {
+			const note = await readNote(id);
+			if (!note) {
+				return {
+					isError: true,
+					content: [
+						{
+							type: "text",
+							text: `No note found with ID "${id}", so nothing was deleted. Call list_notes to see which notes exist and get a valid ID.`,
+						},
+					],
+				};
+			}
+
+			await env.NOTES.delete(noteKey(id));
+
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Deleted note "${note.title}" (ID ${id}, created ${note.createdAt}).`,
+					},
+				],
+			};
 		},
 	);
 

@@ -32,9 +32,72 @@ Hours: in class ___ · at home ___ · total ___
 
 <Which model I used, what failed (the exact error or wrong figure), and what fixed it.>
 
+- **Deferred: `list_notes` pagination cursor does not remember its sort order.** The cursor is currently just an offset, so switching `sort` between paginated calls with the same cursor can return mismatched notes. Not fixed yet — the planned fix (encode sort and offset together in the cursor) is understood but deferred until after instructions 4–6. Will revisit before tagging `step-02-done`.
+
 ### Done by hand or skipped
 
 <What, why, and what I did instead.>
+
+- Created the KV namespace `learn-mcp-step-02-notes` myself in the terminal with `npx cf kv namespaces create --title learn-mcp-step-02-notes` and gave the returned ID to the agent for `cloudflare.config.ts`. The agent did not create the resource or deploy anything.
+
+## Tool design review (instruction 2)
+
+### How the tools are defined today (`src/index.ts`)
+
+The step-02 server is still the copied step-01 code. Inside `createServer()` one `McpServer` registers two tools with `server.registerTool(name, config, handler)`. `createMcpHandler(createServer)` gives a fresh server per request, and `fetch` routes `/mcp` to it (404 elsewhere).
+
+- **`greet`**: description "Return a friendly Stockroom greeting for a person by name." Input `name` (`z.string().trim().min(1)` with `.describe()`). Annotation `readOnlyHint: true`. Returns plain text only; no `outputSchema` or `structuredContent`.
+- **`get_time`**: description "Return the current date and time in UTC or in a specified IANA time zone." Input `timezone` (optional trimmed string, `.describe()`). Annotation `readOnlyHint: true`. Returns plain text; invalid zones return `isError: true` with a recoverable message ("Unknown IANA timezone … Pass a valid IANA name … or omit timezone for UTC.").
+
+**Already good:** Zod 4 schemas validate inputs, every parameter is described, both tools are read-only, and `get_time` returns an actionable error instead of throwing.
+
+**Still thin:** text-only results (no output schema or structured content); only `readOnlyHint` set (no `title`, `destructiveHint`, `idempotentHint`, `openWorldHint`); both are demo tools that step 02 replaces with the notes toolset in Workers KV.
+
+### What makes a well-designed MCP tool (`build-mcp-server` skill and `references/tool-design.md`)
+
+- **Names and descriptions are prompts.** Name tools in users' words (`show_sales_dashboard`, not `render_view`), because clients like claude.ai load tools on demand and search on the name and first words of the description. Keep names ≤64 characters. A description says what the tool does, what it returns, and what it does not do, and names the sibling tool when two are similar. Never put behaviour instructions ("always do X") in a description; review treats that as prompt injection.
+- **Tight input schemas.** Required fields, `.min()`/`.max()`, `.int()`, regex formats, `.default()`, and `z.enum()` for choices instead of free text. `.describe()` every parameter. One Zod 4 schema in `z.object(...)` gives the TypeScript type, runtime check and JSON Schema together.
+- **Right granularity.** One tool per action at 1–15 tools; every schema costs tokens on every turn. Split reads and writes into separate tools so each has its own schema and annotations; never hide GET/POST behind one `action` field. Combine steps of one job into one tool (`get_note`, not `get_note_title` + `get_note_body` + `get_note_tags`). Large APIs use search + execute.
+- **Outputs.** Return `structuredContent` matching an `outputSchema` plus a short human-readable text summary (not every host reads structured content yet). Include IDs needed for follow-up calls; mutations confirm with the created/deleted identifier, not `"ok"`. Paginate or truncate large results and say so. Treat record text as untrusted data, never as instructions.
+- **Annotations.** `readOnlyHint: true` for reads (hosts may auto-approve); `destructiveHint: true` for deletes/overwrites (hosts show a confirmation); `idempotentHint: true` when retries are safe; `openWorldHint: true` when the tool reaches outside the server. Also set `title`; Directory review requires `title`, `readOnlyHint` and `destructiveHint` on every tool.
+- **Errors and state.** Return MCP tool errors (`isError: true`) with a reason and a next step (e.g. "Note X not found. Use `list_notes` to find a valid ID."), not thrown exceptions or opaque codes. Stay stateless: notes live in Workers KV (`NOTES` binding), never in Worker memory, because any copy of the Worker may answer the next call.
+
+**Next (instruction 3):** replace `greet` and `get_time` with `list_notes`, `get_note`, `create_note` and `delete_note` backed by the KV namespace `NOTES`, following this checklist.
+
+## Notes toolset (instruction 3)
+
+Replaced `greet` and `get_time` with four note tools in `src/index.ts`, stored in Workers KV through the `NOTES` binding imported from `cloudflare:workers`. Nothing is kept in Worker memory; any copy of the Worker can read the same notes.
+
+**KV namespace.** Created by hand in the terminal:
+
+```powershell
+npx cf kv namespaces create --title learn-mcp-step-02-notes
+# returned id: dfe9e612775947198e2485dd9dbe0e74
+```
+
+`cloudflare.config.ts` binds it as `NOTES: bindings.kv({ id: "dfe9e612775947198e2485dd9dbe0e74" })`.
+
+**Storage layout.**
+
+- Key: `note:<uuid>`
+- Value: JSON `{ id, title, content, createdAt }`
+- KV metadata: `{ title, createdAt }`, so `list_notes` can return summaries without reading every note's content.
+- Note IDs come from `crypto.randomUUID()` and are validated as UUIDs on input.
+
+**Tools.**
+
+| Tool | Input schema | What it does |
+| --- | --- | --- |
+| `list_notes` | `limit` int 1–50, default 20; `cursor` optional digits string (max 6); `sort` enum `"newest" \| "oldest"`, default `"newest"` | Returns summaries (ID, title, createdAt) only, sorted and paginated, with a next cursor when more notes remain. |
+| `get_note` | `id` UUID (required) | Returns one note's title, full content and createdAt; returns `isError` suggesting `list_notes` when the ID is missing. |
+| `create_note` | `title` trimmed 1–120 chars; `content` trimmed 1–10,000 chars | Saves a new note in KV and returns its ID for follow-up calls. |
+| `delete_note` | `id` UUID (required) | Permanently removes a note; checks the note exists first and returns a clear `isError` when it does not. |
+
+Every parameter has `.describe()`, and each tool description says what it returns and when to use it (and which sibling tool to call first). Structured content, `outputSchema` and full annotations are still to come in instruction 4.
+
+**Checks.** `npm run typecheck` passed, `npm test` passed (7 tests: tool list, create/get/list/delete round trip, KV persistence, missing-note errors, schema rejections, sorting/pagination, 20 concurrent creates), and `npm run build` succeeded.
+
+**Cursor issue recorded under Problems and fixes:** the cursor is only an offset and does not remember its `sort` value; fix deferred until after instructions 4–6.
 
 ## What I built and how to run it
 
