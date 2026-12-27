@@ -126,6 +126,8 @@ Error results still return `isError: true` with a text message and no `structure
 - **Claude (claude.ai / Claude Desktop):** shows the tool `title` in tool lists and permission dialogs. Read-only tools (`readOnlyHint: true`, `destructiveHint: false`) may be auto-approved or shown with lighter permission UI. Destructive tools (`destructiveHint: true`, `readOnlyHint: false`) can trigger a confirmation prompt before the call ("Claude wants to use Delete Note"). `idempotentHint` tells the host a retry is safe; `openWorldHint` tells it the tool reaches outside services (all four tools here are closed-world, so `false`). Claude's own permission settings can still confirm every tool or allow tools without asking.
 - **ChatGPT (custom MCP connector):** reads the same `tools/list` metadata and shows tool titles/descriptions in its tool UI. It can use `readOnlyHint`/`destructiveHint` to decide whether a call needs an approval step or warning, and `idempotentHint`/`openWorldHint` for retry and external-access cues. Its connector approval settings can also require confirmation for every call. Because hints are only hints, step 16 will add server-side elicitation confirmations for destructive tools like `delete_note`.
 
+**Observed in step 02 testing:** Claude asked for confirmation before every tool call, including read-only ones, while ChatGPT asked once when adding the connector and then only asked before `delete_note`; see instruction 7 below.
+
 **Checks (instruction 4).** `npm run typecheck` passed and `npm test` passed 7/7; the tests now also check each tool's title, annotations, output schema and `structuredContent`, including the error results having no `structuredContent`.
 
 ## Error handling (instruction 5)
@@ -166,17 +168,22 @@ Fixed the deferred `list_notes` cursor bug before deploying in instruction 7:
 
 Deployed `learn-mcp-step-02` to Cloudflare Workers at `https://learn-mcp-step-02.soh-fde.workers.dev/mcp` (version ID `ecf7a9ef-93c5-4771-9964-7a55b8ed7f07`). Verified the live `/mcp` endpoint answered `tools/list` with the four notes tools, their schemas, descriptions and annotations.
 
-Tool selection tests in Claude (ChatGPT next) with natural, tool-name-free prompts:
+Tool selection tests with natural, tool-name-free prompts, run in both Claude and ChatGPT:
 
-- **Prompt 1** ("Save a note called ..."): `create_note` ✓
-- **Prompt 2** ("What notes have I saved so far?"): `list_notes` ✓
-- **Prompt 3** ("Read me the full note about ..."): `get_note` ✓ on a fresh-chat retry, chaining `list_notes` to find the note ID first ✓
-- **Prompt 4** ("Make a quick note ..."): `create_note` ✓
-- **Prompt 5** ("Delete the note I just added ..."): `delete_note` ✓
+- **Prompt 1** ("Save a note called ..."): `create_note` ✓ in Claude and ChatGPT
+- **Prompt 2** ("What notes have I saved so far?"): `list_notes` ✓ in Claude and ChatGPT
+- **Prompt 3** ("Read me the full note about ..."): `get_note` ✓ in Claude (on a fresh-chat retry that chained `list_notes` to find the note ID first ✓) and in ChatGPT ✓
+- **Prompt 4** ("Make a quick note ..."): `create_note` ✓ in Claude and ChatGPT
+- **Prompt 5** ("Delete the note I just added ..."): `delete_note` ✓ in Claude and ChatGPT
 
-All four tools were picked correctly in Claude on natural phrasing with no tool names. No name or opening-description changes were needed.
+All four tools were picked correctly in both Claude and ChatGPT on natural phrasing with no tool names. No name or opening-description changes were needed.
 
-**Confirmation prompts in Claude.** Claude asked for confirmation before every tool call, including the read-only `list_notes` and `get_note` calls, not only `delete_note`. This suggests Claude was applying a blanket approval requirement for this unapproved/custom connector rather than treating the tools differently based only on `readOnlyHint` and `destructiveHint`. It fits the spec's warning that annotations are advisory hints, not a security boundary the host must enforce per tool: the host's connector approval policy controlled the prompts here, even though the annotations were set correctly.
+**Confirmation prompts in Claude and ChatGPT.** The two hosts gated calls differently even though they received the same tool metadata:
+
+- **Claude** asked for confirmation before every tool call, including the read-only `list_notes` and `get_note` calls, not only `delete_note`. This suggests Claude was applying a blanket approval requirement for this unapproved/custom connector rather than treating the tools differently based only on `readOnlyHint` and `destructiveHint`.
+- **ChatGPT** asked for confirmation once when the custom connector was added, then asked again only when `delete_note` (`destructiveHint: true`) was called; `list_notes`, `get_note` and `create_note` ran without per-call prompts.
+
+This is consistent with the spec's warning that annotations are advisory hints, not a security boundary the host must enforce per tool. ChatGPT's behaviour was consistent with the annotations (the destructive call prompted, read/create calls did not), while Claude's connector policy required blanket approval; each host decided how to act on the hints.
 
 ## What I built and how to run it
 
