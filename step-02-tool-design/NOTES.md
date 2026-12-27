@@ -93,11 +93,40 @@ npx cf kv namespaces create --title learn-mcp-step-02-notes
 | `create_note` | `title` trimmed 1–120 chars; `content` trimmed 1–10,000 chars | Saves a new note in KV and returns its ID for follow-up calls. |
 | `delete_note` | `id` UUID (required) | Permanently removes a note; checks the note exists first and returns a clear `isError` when it does not. |
 
-Every parameter has `.describe()`, and each tool description says what it returns and when to use it (and which sibling tool to call first). Structured content, `outputSchema` and full annotations are still to come in instruction 4.
+Every parameter has `.describe()`, and each tool description says what it returns and when to use it (and which sibling tool to call first). Structured content, `outputSchema` and annotations were added next, in instruction 4.
 
 **Checks.** `npm run typecheck` passed, `npm test` passed (7 tests: tool list, create/get/list/delete round trip, KV persistence, missing-note errors, schema rejections, sorting/pagination, 20 concurrent creates), and `npm run build` succeeded.
 
 **Cursor issue recorded under Problems and fixes:** the cursor is only an offset and does not remember its `sort` value; fix deferred until after instructions 4–6.
+
+## Structured output and annotations (instruction 4)
+
+**Structured content.** Each tool now declares an `outputSchema` (a Zod 4 `z.object`, so the TypeScript type, runtime check and JSON Schema come from one schema) and returns `structuredContent` alongside a short human-readable text summary:
+
+| Tool | `structuredContent` shape |
+| --- | --- |
+| `list_notes` | `{ notes: NoteSummary[], total, nextCursor: string \| null }` where each summary is `{ id, title, createdAt }` |
+| `get_note` | `{ note: { id, title, content, createdAt } }` |
+| `create_note` | `{ note: { id, title, content, createdAt } }` |
+| `delete_note` | `{ deletedNote: { id, title, createdAt } }` |
+
+Error results still return `isError: true` with a text message and no `structuredContent`. The text content stays because not every host reads `structuredContent` yet; structured data lets widgets and code use IDs and dates reliably instead of parsing prose.
+
+**Annotations.** Every tool has a display `title` and annotations:
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+| --- | --- | --- | --- | --- |
+| `list_notes` | `true` | `false` | `true` | `false` |
+| `get_note` | `true` | `false` | `true` | `false` |
+| `create_note` | `false` | `false` | `false` | `false` |
+| `delete_note` | `false` | `true` | `false` | `false` |
+
+**How Claude and ChatGPT use these hints.** Annotations are advisory metadata in the `tools/list` response; the host decides what UI to show, and annotations are not a security boundary (the spec warns clients not to make tool-use decisions based only on hints from an untrusted server).
+
+- **Claude (claude.ai / Claude Desktop):** shows the tool `title` in tool lists and permission dialogs. Read-only tools (`readOnlyHint: true`, `destructiveHint: false`) may be auto-approved or shown with lighter permission UI. Destructive tools (`destructiveHint: true`, `readOnlyHint: false`) can trigger a confirmation prompt before the call ("Claude wants to use Delete Note"). `idempotentHint` tells the host a retry is safe; `openWorldHint` tells it the tool reaches outside services (all four tools here are closed-world, so `false`). Claude's own permission settings can still confirm every tool or allow tools without asking.
+- **ChatGPT (custom MCP connector):** reads the same `tools/list` metadata and shows tool titles/descriptions in its tool UI. It can use `readOnlyHint`/`destructiveHint` to decide whether a call needs an approval step or warning, and `idempotentHint`/`openWorldHint` for retry and external-access cues. Its connector approval settings can also require confirmation for every call. Because hints are only hints, step 16 will add server-side elicitation confirmations for destructive tools like `delete_note`.
+
+**Checks (instruction 4).** `npm run typecheck` passed and `npm test` passed 7/7; the tests now also check each tool's title, annotations, output schema and `structuredContent`, including the error results having no `structuredContent`.
 
 ## What I built and how to run it
 

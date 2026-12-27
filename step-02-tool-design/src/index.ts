@@ -26,6 +26,29 @@ const NoteMetadataSchema = z.object({
 	createdAt: z.string(),
 });
 
+const NoteSummarySchema = z.object({
+	id: z.uuid(),
+	title: z.string(),
+	createdAt: z.string(),
+});
+type NoteSummary = z.infer<typeof NoteSummarySchema>;
+
+// Output schemas describe the structuredContent each tool returns. The tool
+// list advertises them, so clients and widgets can validate results.
+const ListNotesOutputSchema = z.object({
+	notes: z.array(NoteSummarySchema),
+	total: z.number().int().nonnegative(),
+	nextCursor: z.string().nullable(),
+});
+
+const NoteOutputSchema = z.object({
+	note: NoteSchema,
+});
+
+const DeleteNoteOutputSchema = z.object({
+	deletedNote: NoteSummarySchema,
+});
+
 function noteKey(id: string): string {
 	return `${NOTE_PREFIX}${id}`;
 }
@@ -57,6 +80,7 @@ function createServer(): McpServer {
 	server.registerTool(
 		"list_notes",
 		{
+			title: "List Notes",
 			description:
 				"List saved notes as short summaries (ID, title and creation time), without their full content. Use when the user asks what notes exist or needs to find a note's ID. Call get_note to read a note's full content.",
 			inputSchema: z.object({
@@ -80,9 +104,17 @@ function createServer(): McpServer {
 					.default("newest")
 					.describe("Order by creation time: newest first (default) or oldest first."),
 			}),
+			outputSchema: ListNotesOutputSchema,
+			annotations: {
+				title: "List Notes",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
 		},
 		async ({ limit, cursor, sort }) => {
-			const summaries: Array<{ id: string; title: string; createdAt: string }> = [];
+			const summaries: NoteSummary[] = [];
 			let kvCursor: string | undefined;
 
 			// KV lists keys in key order, not creation order, so gather the
@@ -135,12 +167,17 @@ function createServer(): McpServer {
 							text: "No notes yet. Use create_note to save the first one.",
 						},
 					],
+					structuredContent: {
+						notes: [],
+						total: 0,
+						nextCursor: null,
+					},
 				};
 			}
 
 			const pageNotes = sorted.slice(start, start + limit);
 			const end = start + pageNotes.length;
-			const nextCursor = end < sorted.length ? String(end) : undefined;
+			const nextCursor = end < sorted.length ? String(end) : null;
 			const orderLabel = sort === "newest" ? "newest first" : "oldest first";
 			const lines = pageNotes.map(
 				(note) => `- ${note.id}: "${note.title}" (created ${note.createdAt})`,
@@ -156,6 +193,11 @@ function createServer(): McpServer {
 						text: `Notes ${start + 1}-${end} of ${sorted.length} (${orderLabel}):\n${lines.join("\n")}${footer}`,
 					},
 				],
+				structuredContent: {
+					notes: pageNotes,
+					total: sorted.length,
+					nextCursor,
+				},
 			};
 		},
 	);
@@ -163,11 +205,20 @@ function createServer(): McpServer {
 	server.registerTool(
 		"get_note",
 		{
+			title: "Get Note",
 			description:
 				"Read one saved note's title, full content and creation time by its ID. Use when the user asks to open, show or read a specific note and you have its ID from list_notes or create_note. If you do not know the ID, call list_notes first.",
 			inputSchema: z.object({
 				id: z.uuid().describe("The note's ID, as returned by list_notes or create_note."),
 			}),
+			outputSchema: NoteOutputSchema,
+			annotations: {
+				title: "Get Note",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
 		},
 		async ({ id }) => {
 			const note = await readNote(id);
@@ -190,6 +241,7 @@ function createServer(): McpServer {
 						text: `Note "${note.title}" (ID ${note.id}, created ${note.createdAt}):\n${note.content}`,
 					},
 				],
+				structuredContent: { note },
 			};
 		},
 	);
@@ -197,6 +249,7 @@ function createServer(): McpServer {
 	server.registerTool(
 		"create_note",
 		{
+			title: "Create Note",
 			description:
 				"Save a new note with a short title and the note's content. Use when the user wants to record or remember information. Returns the new note's ID for follow-up calls such as get_note or delete_note.",
 			inputSchema: z.object({
@@ -213,6 +266,14 @@ function createServer(): McpServer {
 					.max(NOTE_CONTENT_MAX)
 					.describe("The note's full text to save. 1-10,000 characters."),
 			}),
+			outputSchema: NoteOutputSchema,
+			annotations: {
+				title: "Create Note",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: false,
+			},
 		},
 		async ({ title, content }) => {
 			const note: Note = {
@@ -233,6 +294,7 @@ function createServer(): McpServer {
 						text: `Created note "${note.title}" with ID ${note.id}. Use get_note to read it or delete_note to remove it.`,
 					},
 				],
+				structuredContent: { note },
 			};
 		},
 	);
@@ -240,11 +302,20 @@ function createServer(): McpServer {
 	server.registerTool(
 		"delete_note",
 		{
+			title: "Delete Note",
 			description:
 				"Permanently delete one saved note by its ID. Use only when the user clearly asks to delete or remove a specific note. If you do not know the note's ID, call list_notes first and confirm which note matches.",
 			inputSchema: z.object({
 				id: z.uuid().describe("The ID of the note to delete, as returned by list_notes or create_note."),
 			}),
+			outputSchema: DeleteNoteOutputSchema,
+			annotations: {
+				title: "Delete Note",
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: false,
+				openWorldHint: false,
+			},
 		},
 		async ({ id }) => {
 			const note = await readNote(id);
@@ -262,6 +333,12 @@ function createServer(): McpServer {
 
 			await env.NOTES.delete(noteKey(id));
 
+			const deletedNote: NoteSummary = {
+				id: note.id,
+				title: note.title,
+				createdAt: note.createdAt,
+			};
+
 			return {
 				content: [
 					{
@@ -269,6 +346,7 @@ function createServer(): McpServer {
 						text: `Deleted note "${note.title}" (ID ${id}, created ${note.createdAt}).`,
 					},
 				],
+				structuredContent: { deletedNote },
 			};
 		},
 	);

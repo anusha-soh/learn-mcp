@@ -1,12 +1,49 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 
+interface ToolInfo {
+	name: string;
+	title?: string;
+	description?: string;
+	annotations?: {
+		title?: string;
+		readOnlyHint?: boolean;
+		destructiveHint?: boolean;
+		idempotentHint?: boolean;
+		openWorldHint?: boolean;
+	};
+	outputSchema?: {
+		type?: string;
+		properties?: Record<string, unknown>;
+	};
+}
+
+interface NoteData {
+	id: string;
+	title: string;
+	content: string;
+	createdAt: string;
+}
+
+interface NoteSummaryData {
+	id: string;
+	title: string;
+	createdAt: string;
+}
+
 interface JsonRpcResponse {
 	jsonrpc: string;
 	id: number | string | null;
 	result?: {
-		tools?: Array<{ name: string }>;
+		tools?: ToolInfo[];
 		content?: Array<{ type: string; text?: string }>;
+		structuredContent?: {
+			note?: NoteData;
+			notes?: NoteSummaryData[];
+			total?: number;
+			nextCursor?: string | null;
+			deletedNote?: NoteSummaryData;
+		};
 		isError?: boolean;
 	};
 	error?: { code: number; message: string };
@@ -56,15 +93,19 @@ function toolFailed(res: JsonRpcResponse): boolean {
 	return res.error !== undefined || res.result?.isError === true;
 }
 
-async function createNote(title: string, content: string): Promise<string> {
+async function createNote(title: string, content: string): Promise<NoteData> {
 	const res = await callTool("create_note", { title, content });
 	expect(res.error).toBeUndefined();
 	expect(res.result?.isError).not.toBe(true);
-	const id = textOf(res).match(/with ID ([0-9a-f-]{36})/)?.[1];
-	if (!id) {
-		throw new Error(`No note ID in response: ${textOf(res)}`);
+	const note = res.result?.structuredContent?.note;
+	if (!note) {
+		throw new Error(`No structured note in response: ${textOf(res)}`);
 	}
-	return id;
+	expect(note.title).toBe(title);
+	expect(note.content).toBe(content);
+	expect(note.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+	expect(Date.parse(note.createdAt)).not.toBeNaN();
+	return note;
 }
 
 beforeEach(async () => {
@@ -79,46 +120,117 @@ describe("step-02-tool-design notes MCP server", () => {
 		expect(await response.text()).toBe("Not found");
 	});
 
-	it("lists the four notes tools and no demo tools", async () => {
+	it("lists the four notes tools with structured output schemas and annotations", async () => {
 		const res = await postMcp({
 			jsonrpc: "2.0",
 			id: 1,
 			method: "tools/list",
 			params: {},
 		});
-		const names = res.result?.tools?.map((tool) => tool.name).sort() ?? [];
-		expect(names).toEqual(["create_note", "delete_note", "get_note", "list_notes"]);
+		const tools = res.result?.tools ?? [];
+		expect(tools.map((tool) => tool.name).sort()).toEqual([
+			"create_note",
+			"delete_note",
+			"get_note",
+			"list_notes",
+		]);
+
+		const byName = new Map(tools.map((tool) => [tool.name, tool]));
+		for (const tool of tools) {
+			expect(tool.title).toBeTruthy();
+			expect(tool.annotations?.title).toBe(tool.title);
+			expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
+			expect(typeof tool.annotations?.destructiveHint).toBe("boolean");
+			expect(tool.outputSchema?.type).toBe("object");
+		}
+
+		expect(byName.get("list_notes")?.annotations).toMatchObject({
+			readOnlyHint: true,
+			destructiveHint: false,
+		});
+		expect(byName.get("get_note")?.annotations).toMatchObject({
+			readOnlyHint: true,
+			destructiveHint: false,
+		});
+		expect(byName.get("create_note")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: false,
+		});
+		expect(byName.get("delete_note")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: true,
+		});
+
+		expect(Object.keys(byName.get("list_notes")?.outputSchema?.properties ?? {}).sort()).toEqual([
+			"nextCursor",
+			"notes",
+			"total",
+		]);
+		expect(Object.keys(byName.get("get_note")?.outputSchema?.properties ?? {})).toEqual(["note"]);
+		expect(Object.keys(byName.get("create_note")?.outputSchema?.properties ?? {})).toEqual(["note"]);
+		expect(Object.keys(byName.get("delete_note")?.outputSchema?.properties ?? {})).toEqual([
+			"deletedNote",
+		]);
 	});
 
-	it("creates, reads, lists and deletes a note stored in KV", async () => {
-		const createdId = await createNote("Karachi Foods call", "Ali wants a price list on Friday.");
+	it("creates, reads, lists and deletes a note stored in KV with structured content and text", async () => {
+		const created = await callTool("create_note", {
+			title: "Karachi Foods call",
+			content: "Ali wants a price list on Friday.",
+		});
+		expect(created.error).toBeUndefined();
+		expect(textOf(created)).toContain("Created note");
+		const note = created.result?.structuredContent?.note;
+		expect(note).toMatchObject({
+			title: "Karachi Foods call",
+			content: "Ali wants a price list on Friday.",
+		});
+		if (!note) {
+			throw new Error("create_note returned no structuredContent.note");
+		}
+		expect(textOf(created)).toContain(note.id);
 
 		// The note is really in KV, not in Worker memory.
-		const stored = await env.NOTES.get(`note:${createdId}`);
+		const stored = await env.NOTES.get(`note:${note.id}`);
 		expect(stored).toContain("Ali wants a price list on Friday.");
 
-		const got = await callTool("get_note", { id: createdId });
+		const got = await callTool("get_note", { id: note.id });
 		expect(got.error).toBeUndefined();
 		expect(got.result?.isError).not.toBe(true);
+		expect(got.result?.structuredContent?.note).toEqual(note);
 		expect(textOf(got)).toContain("Karachi Foods call");
 		expect(textOf(got)).toContain("Ali wants a price list on Friday.");
 
 		const listedRes = await callTool("list_notes", {});
 		expect(listedRes.error).toBeUndefined();
-		expect(textOf(listedRes)).toContain(createdId);
+		expect(listedRes.result?.structuredContent).toEqual({
+			notes: [{ id: note.id, title: note.title, createdAt: note.createdAt }],
+			total: 1,
+			nextCursor: null,
+		});
+		expect(textOf(listedRes)).toContain(note.id);
 		expect(textOf(listedRes)).toContain("Karachi Foods call");
 		expect(textOf(listedRes)).not.toContain("Ali wants a price list on Friday.");
 
-		const deleted = await callTool("delete_note", { id: createdId });
+		const deleted = await callTool("delete_note", { id: note.id });
 		expect(deleted.error).toBeUndefined();
 		expect(deleted.result?.isError).not.toBe(true);
+		expect(deleted.result?.structuredContent).toEqual({
+			deletedNote: { id: note.id, title: note.title, createdAt: note.createdAt },
+		});
 		expect(textOf(deleted)).toContain("Deleted note");
 
-		const afterDelete = await callTool("get_note", { id: createdId });
+		const afterDelete = await callTool("get_note", { id: note.id });
 		expect(afterDelete.result?.isError).toBe(true);
+		expect(afterDelete.result?.structuredContent).toBeUndefined();
 		expect(textOf(afterDelete)).toContain("No note found");
 
 		const emptyList = await callTool("list_notes", {});
+		expect(emptyList.result?.structuredContent).toEqual({
+			notes: [],
+			total: 0,
+			nextCursor: null,
+		});
 		expect(textOf(emptyList)).toContain("No notes yet");
 	});
 
@@ -127,11 +239,13 @@ describe("step-02-tool-design notes MCP server", () => {
 
 		const got = await callTool("get_note", { id: missingId });
 		expect(got.result?.isError).toBe(true);
+		expect(got.result?.structuredContent).toBeUndefined();
 		expect(textOf(got)).toContain("No note found");
 		expect(textOf(got)).toContain("list_notes");
 
 		const deleted = await callTool("delete_note", { id: missingId });
 		expect(deleted.result?.isError).toBe(true);
+		expect(deleted.result?.structuredContent).toBeUndefined();
 		expect(textOf(deleted)).toContain("nothing was deleted");
 	});
 
@@ -170,21 +284,40 @@ describe("step-02-tool-design notes MCP server", () => {
 
 		const pageOne = await callTool("list_notes", { limit: 2 });
 		expect(textOf(pageOne)).toContain("Notes 1-2 of 3 (newest first)");
-		expect(textOf(pageOne)).toContain(third);
-		expect(textOf(pageOne)).toContain(second);
-		expect(textOf(pageOne)).not.toContain(first);
+		expect(textOf(pageOne)).toContain(third.id);
+		expect(textOf(pageOne)).toContain(second.id);
+		expect(textOf(pageOne)).not.toContain(first.id);
+		expect(pageOne.result?.structuredContent).toEqual({
+			notes: [
+				{ id: third.id, title: third.title, createdAt: third.createdAt },
+				{ id: second.id, title: second.title, createdAt: second.createdAt },
+			],
+			total: 3,
+			nextCursor: "2",
+		});
 		const cursor = textOf(pageOne).match(/cursor "(\d+)"/)?.[1];
 		expect(cursor).toBe("2");
 
 		const pageTwo = await callTool("list_notes", { limit: 2, cursor });
 		expect(textOf(pageTwo)).toContain("Notes 3-3 of 3 (newest first)");
-		expect(textOf(pageTwo)).toContain(first);
+		expect(textOf(pageTwo)).toContain(first.id);
 		expect(textOf(pageTwo)).not.toContain("More notes are available");
+		expect(pageTwo.result?.structuredContent).toEqual({
+			notes: [{ id: first.id, title: first.title, createdAt: first.createdAt }],
+			total: 3,
+			nextCursor: null,
+		});
 
 		const oldest = await callTool("list_notes", { sort: "oldest" });
 		const oldestText = textOf(oldest);
 		expect(oldestText).toContain("oldest first");
-		expect(oldestText.indexOf(first)).toBeLessThan(oldestText.indexOf(third));
+		expect(oldestText.indexOf(first.id)).toBeLessThan(oldestText.indexOf(third.id));
+		expect(oldest.result?.structuredContent?.notes?.map((note) => note.id)).toEqual([
+			first.id,
+			second.id,
+			third.id,
+		]);
+		expect(oldest.result?.structuredContent?.nextCursor).toBeNull();
 
 		const pastEnd = await callTool("list_notes", { cursor: "99" });
 		expect(pastEnd.result?.isError).toBe(true);
@@ -203,18 +336,22 @@ describe("step-02-tool-design notes MCP server", () => {
 		const ids = responses.map((res) => {
 			expect(res.error).toBeUndefined();
 			expect(res.result?.isError).not.toBe(true);
-			const id = textOf(res).match(/with ID ([0-9a-f-]{36})/)?.[1];
-			if (!id) {
-				throw new Error(`No note ID in response: ${textOf(res)}`);
+			const note = res.result?.structuredContent?.note;
+			if (!note) {
+				throw new Error(`No note in response: ${textOf(res)}`);
 			}
-			return id;
+			return note.id;
 		});
 		expect(new Set(ids).size).toBe(20);
 
 		const listed = await callTool("list_notes", { limit: 50 });
 		expect(textOf(listed)).toContain("Notes 1-20 of 20");
+		expect(listed.result?.structuredContent?.total).toBe(20);
+		expect(listed.result?.structuredContent?.nextCursor).toBeNull();
+		const notes = listed.result?.structuredContent?.notes ?? [];
+		expect(notes).toHaveLength(20);
 		for (const title of titles) {
-			expect(textOf(listed)).toContain(title);
+			expect(notes.map((note) => note.title)).toContain(title);
 		}
 	});
 });
