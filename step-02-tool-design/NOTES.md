@@ -143,6 +143,14 @@ Error results still return `isError: true` with a text message and no `structure
 
 **Checks (instruction 5).** `npm run typecheck` passed and `npm test` passed 7/7. The tests now check that expected failures come back as `isError: true` tool results with no JSON-RPC error and no `structuredContent`, assert the actionable wording for missing notes, invalid ids, blank/overlong/missing title and content, bad limit, sort, cursor and past-end cursor, and confirm that invalid `create_note` calls write nothing to KV.
 
+## Bad vs good tool design (instruction 6)
+
+Wrote a deliberately badly designed version of `get_note` in [`src/bad-tool-example.ts`](src/bad-tool-example.ts): the tool is named `notes`, has no description, no title or annotations, no output schema, and a loose schema whose `id` and `data` fields are optional and unchecked. It is **not imported by `src/index.ts`**, so it is never registered on `/mcp` and does not appear in `tools/list`; the server keeps exposing only the four good notes tools.
+
+The short comparison in [`bad-vs-good-comparison.md`](bad-vs-good-comparison.md) sets the bad `notes` tool next to the good `get_note` and explains why the good one gets called correctly more often: its name matches the user's words in on-demand tool search; its description states what it returns and when to use it (and to call `list_notes` when the ID is unknown); its schema requires a UUID and refuses bad input with an actionable error before the handler runs; it returns structured content plus readable text; and its missing-note error is a recoverable `isError` result rather than an ordinary `"error"` string. Annotations help the host label and approve the tool but are not the main selection driver. This is a design comparison, not a benchmark; instruction 7 tests selection in Claude and ChatGPT.
+
+**Checks (instruction 6).** `npm run typecheck` passed with the bad tool file included, `npm test` passed 7/7 (including the test that `/mcp` lists only `list_notes`, `get_note`, `create_note` and `delete_note`), and `npm run build` succeeded without bundling the unimported bad-tool file.
+
 ## What I built and how to run it
 
 <In your own words: what this step added to the server and the commands to run it.>
