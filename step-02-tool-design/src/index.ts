@@ -53,6 +53,17 @@ function noteKey(id: string): string {
 	return `${NOTE_PREFIX}${id}`;
 }
 
+// Every error keeps the same shape: an MCP tool error result (isError: true)
+// with a message saying what went wrong and what the model can do next.
+type ToolErrorResult = {
+	isError: true;
+	content: [{ type: "text"; text: string }];
+};
+
+function toolError(text: string): ToolErrorResult {
+	return { isError: true, content: [{ type: "text", text }] };
+}
+
 async function readNote(id: string): Promise<Note | null> {
 	const raw = await env.NOTES.get(noteKey(id));
 	if (raw === null) {
@@ -86,21 +97,24 @@ function createServer(): McpServer {
 			inputSchema: z.object({
 				limit: z
 					.number()
-					.int()
-					.min(1)
-					.max(MAX_LIST_LIMIT)
+					.int("must be a whole number")
+					.min(1, "must be between 1 and 50")
+					.max(MAX_LIST_LIMIT, `must be between 1 and ${MAX_LIST_LIMIT}`)
 					.default(DEFAULT_LIST_LIMIT)
 					.describe("How many notes to return on this page (1-50). Defaults to 20."),
 				cursor: z
-					.string()
-					.regex(/^\d+$/, "cursor must be a value returned by list_notes")
-					.max(6)
+					.string({ error: "must be text" })
+					.regex(
+						/^\d+$/,
+						"must be the digits-only value returned by a previous list_notes call; omit it for the first page",
+					)
+					.max(6, "is longer than any value list_notes returns; omit it or use the exact value returned")
 					.optional()
 					.describe(
 						"Opaque cursor from the previous list_notes result to fetch the next page. Omit it for the first page.",
 					),
 				sort: z
-					.enum(["newest", "oldest"])
+					.enum(["newest", "oldest"], { error: 'must be "newest" or "oldest"' })
 					.default("newest")
 					.describe("Order by creation time: newest first (default) or oldest first."),
 			}),
@@ -148,15 +162,9 @@ function createServer(): McpServer {
 
 			const start = cursor ? Number.parseInt(cursor, 10) : 0;
 			if (start > sorted.length) {
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text",
-							text: `Cursor "${cursor}" is past the end of the notes list. Call list_notes without a cursor to start from the first page.`,
-						},
-					],
-				};
+				return toolError(
+					`Cursor "${cursor}" is past the end of the notes list. Call list_notes without a cursor to start from the first page.`,
+				);
 			}
 
 			if (sorted.length === 0) {
@@ -209,7 +217,9 @@ function createServer(): McpServer {
 			description:
 				"Read one saved note's title, full content and creation time by its ID. Use when the user asks to open, show or read a specific note and you have its ID from list_notes or create_note. If you do not know the ID, call list_notes first.",
 			inputSchema: z.object({
-				id: z.uuid().describe("The note's ID, as returned by list_notes or create_note."),
+				id: z
+					.uuid("must be a note ID in UUID format; call list_notes to get a valid note ID")
+					.describe("The note's ID, as returned by list_notes or create_note."),
 			}),
 			outputSchema: NoteOutputSchema,
 			annotations: {
@@ -223,15 +233,9 @@ function createServer(): McpServer {
 		async ({ id }) => {
 			const note = await readNote(id);
 			if (!note) {
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text",
-							text: `No note found with ID "${id}". Call list_notes to see which notes exist and get a valid ID.`,
-						},
-					],
-				};
+				return toolError(
+					`No note found with ID "${id}". Call list_notes to see which notes exist and get a valid ID.`,
+				);
 			}
 
 			return {
@@ -254,16 +258,16 @@ function createServer(): McpServer {
 				"Save a new note with a short title and the note's content. Use when the user wants to record or remember information. Returns the new note's ID for follow-up calls such as get_note or delete_note.",
 			inputSchema: z.object({
 				title: z
-					.string()
+					.string({ error: "is required and must be text" })
 					.trim()
-					.min(1)
-					.max(NOTE_TITLE_MAX)
+					.min(1, "must be 1-120 characters and not blank after trimming spaces")
+					.max(NOTE_TITLE_MAX, `must be ${NOTE_TITLE_MAX} characters or fewer`)
 					.describe("Short title for the note, such as the customer and topic. 1-120 characters."),
 				content: z
-					.string()
+					.string({ error: "is required and must be text" })
 					.trim()
-					.min(1)
-					.max(NOTE_CONTENT_MAX)
+					.min(1, "must be 1-10,000 characters and not blank after trimming spaces")
+					.max(NOTE_CONTENT_MAX, "must be 10,000 characters or fewer")
 					.describe("The note's full text to save. 1-10,000 characters."),
 			}),
 			outputSchema: NoteOutputSchema,
@@ -306,7 +310,9 @@ function createServer(): McpServer {
 			description:
 				"Permanently delete one saved note by its ID. Use only when the user clearly asks to delete or remove a specific note. If you do not know the note's ID, call list_notes first and confirm which note matches.",
 			inputSchema: z.object({
-				id: z.uuid().describe("The ID of the note to delete, as returned by list_notes or create_note."),
+				id: z
+					.uuid("must be a note ID in UUID format; call list_notes to get a valid note ID")
+					.describe("The ID of the note to delete, as returned by list_notes or create_note."),
 			}),
 			outputSchema: DeleteNoteOutputSchema,
 			annotations: {
@@ -320,15 +326,9 @@ function createServer(): McpServer {
 		async ({ id }) => {
 			const note = await readNote(id);
 			if (!note) {
-				return {
-					isError: true,
-					content: [
-						{
-							type: "text",
-							text: `No note found with ID "${id}", so nothing was deleted. Call list_notes to see which notes exist and get a valid ID.`,
-						},
-					],
-				};
+				return toolError(
+					`No note found with ID "${id}", so nothing was deleted. Call list_notes to see which notes exist and get a valid ID.`,
+				);
 			}
 
 			await env.NOTES.delete(noteKey(id));

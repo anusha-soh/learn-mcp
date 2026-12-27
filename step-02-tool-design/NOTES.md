@@ -128,6 +128,21 @@ Error results still return `isError: true` with a text message and no `structure
 
 **Checks (instruction 4).** `npm run typecheck` passed and `npm test` passed 7/7; the tests now also check each tool's title, annotations, output schema and `structuredContent`, including the error results having no `structuredContent`.
 
+## Error handling (instruction 5)
+
+**Review of what was already there.**
+
+- **Missing note.** `get_note` and `delete_note` already returned an MCP tool error (`isError: true`) saying `No note found ... Call list_notes ...`; `delete_note` adds that nothing was deleted. A cursor past the end of `list_notes` already explains how to restart from page one.
+- **Invalid input.** Zod input schemas already refused bad arguments before the handler ran, and MCP SDK v2 turns those validation failures into `isError: true` tool results rather than JSON-RPC errors or thrown exceptions. But the default wording was raw Zod text such as `title: Too small: expected string to have >=1 characters` or `id: Invalid UUID`, which told the model what failed but not how to fix the call.
+- **Unexpected errors.** A thrown error inside a handler is also caught by the SDK and returned as an `isError` tool result, so it cannot break the `/mcp` transport. No handler in `src/index.ts` throws for expected failures.
+
+**Changes.**
+
+- Added a `toolError(text)` helper that returns the standard `{ isError: true, content: [{ type: "text", text }] }` shape, and used it for every expected error.
+- Added actionable messages to the Zod constraints. For example, a bad `get_note` id becomes `Input validation error: Invalid arguments for tool get_note: id: must be a note ID in UUID format; call list_notes to get a valid note ID`, and a blank title becomes `... create_note: title: must be 1-120 characters and not blank after trimming spaces`. Missing required fields, overlong title/content, bad `limit`, wrong `sort` and bad `cursor` all now say what is allowed (and, where useful, the next tool to call).
+
+**Checks (instruction 5).** `npm run typecheck` passed and `npm test` passed 7/7. The tests now check that expected failures come back as `isError: true` tool results with no JSON-RPC error and no `structuredContent`, assert the actionable wording for missing notes, invalid ids, blank/overlong/missing title and content, bad limit, sort, cursor and past-end cursor, and confirm that invalid `create_note` calls write nothing to KV.
+
 ## What I built and how to run it
 
 <In your own words: what this step added to the server and the commands to run it.>

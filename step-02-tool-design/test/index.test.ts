@@ -89,8 +89,15 @@ function textOf(res: JsonRpcResponse): string {
 	return res.result?.content?.[0]?.text ?? "";
 }
 
-function toolFailed(res: JsonRpcResponse): boolean {
-	return res.error !== undefined || res.result?.isError === true;
+// Invalid inputs and missing notes come back as MCP tool errors (isError: true)
+// the model can read and act on, not JSON-RPC failures or thrown exceptions.
+function expectToolError(res: JsonRpcResponse): string {
+	expect(res.error).toBeUndefined();
+	expect(res.result?.isError).toBe(true);
+	expect(res.result?.structuredContent).toBeUndefined();
+	const text = textOf(res);
+	expect(text.length).toBeGreaterThan(0);
+	return text;
 }
 
 async function createNote(title: string, content: string): Promise<NoteData> {
@@ -238,41 +245,66 @@ describe("step-02-tool-design notes MCP server", () => {
 		const missingId = "00000000-0000-4000-8000-000000000000";
 
 		const got = await callTool("get_note", { id: missingId });
-		expect(got.result?.isError).toBe(true);
-		expect(got.result?.structuredContent).toBeUndefined();
-		expect(textOf(got)).toContain("No note found");
-		expect(textOf(got)).toContain("list_notes");
+		const gotText = expectToolError(got);
+		expect(gotText).toContain("No note found");
+		expect(gotText).toContain("list_notes");
 
 		const deleted = await callTool("delete_note", { id: missingId });
-		expect(deleted.result?.isError).toBe(true);
-		expect(deleted.result?.structuredContent).toBeUndefined();
-		expect(textOf(deleted)).toContain("nothing was deleted");
+		const deletedText = expectToolError(deleted);
+		expect(deletedText).toContain("No note found");
+		expect(deletedText).toContain("nothing was deleted");
+		expect(deletedText).toContain("list_notes");
 	});
 
-	it("refuses invalid inputs before the handler runs", async () => {
+	it("returns clear, recoverable tool errors for invalid inputs and writes nothing", async () => {
 		const blankTitle = await callTool("create_note", { title: "   ", content: "Some text" });
-		expect(toolFailed(blankTitle)).toBe(true);
+		const blankTitleText = expectToolError(blankTitle);
+		expect(blankTitleText).toContain("title");
+		expect(blankTitleText).toContain("not blank after trimming spaces");
 
 		const overlongTitle = await callTool("create_note", {
 			title: "x".repeat(121),
 			content: "Some text",
 		});
-		expect(toolFailed(overlongTitle)).toBe(true);
+		expect(expectToolError(overlongTitle)).toContain("120 characters or fewer");
+
+		const blankContent = await callTool("create_note", { title: "Blank content", content: "   " });
+		expect(expectToolError(blankContent)).toContain("10,000 characters");
+
+		const overlongContent = await callTool("create_note", {
+			title: "Too long",
+			content: "x".repeat(10_001),
+		});
+		expect(expectToolError(overlongContent)).toContain("10,000 characters or fewer");
 
 		const missingContent = await callTool("create_note", { title: "Only a title" });
-		expect(toolFailed(missingContent)).toBe(true);
+		const missingContentText = expectToolError(missingContent);
+		expect(missingContentText).toContain("content");
+		expect(missingContentText).toContain("required");
 
 		const badId = await callTool("get_note", { id: "not-a-uuid" });
-		expect(toolFailed(badId)).toBe(true);
+		const badIdText = expectToolError(badId);
+		expect(badIdText).toContain("id");
+		expect(badIdText).toContain("list_notes");
+
+		const badDeleteId = await callTool("delete_note", { id: "not-a-uuid" });
+		expect(expectToolError(badDeleteId)).toContain("list_notes");
 
 		const badLimit = await callTool("list_notes", { limit: 51 });
-		expect(toolFailed(badLimit)).toBe(true);
+		expect(expectToolError(badLimit)).toContain("between 1 and 50");
+
+		const zeroLimit = await callTool("list_notes", { limit: 0 });
+		expect(expectToolError(zeroLimit)).toContain("between 1 and 50");
 
 		const badSort = await callTool("list_notes", { sort: "recent" });
-		expect(toolFailed(badSort)).toBe(true);
+		expect(expectToolError(badSort)).toContain('must be "newest" or "oldest"');
 
 		const badCursor = await callTool("list_notes", { cursor: "page-two" });
-		expect(toolFailed(badCursor)).toBe(true);
+		expect(expectToolError(badCursor)).toContain("digits-only value returned by a previous list_notes call");
+
+		// None of the invalid calls reached a handler, so nothing was saved.
+		const stored = await env.NOTES.list();
+		expect(stored.keys).toHaveLength(0);
 	});
 
 	it("paginates with a cursor, newest first by default and oldest first on request", async () => {
@@ -320,8 +352,9 @@ describe("step-02-tool-design notes MCP server", () => {
 		expect(oldest.result?.structuredContent?.nextCursor).toBeNull();
 
 		const pastEnd = await callTool("list_notes", { cursor: "99" });
-		expect(pastEnd.result?.isError).toBe(true);
-		expect(textOf(pastEnd)).toContain("past the end");
+		const pastEndText = expectToolError(pastEnd);
+		expect(pastEndText).toContain("past the end");
+		expect(pastEndText).toContain("without a cursor");
 	});
 
 	it("keeps 20 concurrent create_note calls isolated in KV", async () => {
