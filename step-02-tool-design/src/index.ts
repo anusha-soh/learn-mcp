@@ -188,7 +188,7 @@ function createServer(): McpServer {
 			});
 
 			const start = parsedCursor ? parsedCursor.offset : 0;
-			if (start > sorted.length) {
+			if (parsedCursor && start >= sorted.length) {
 				return toolError(
 					`Cursor "${cursor}" is past the end of the notes list. Call list_notes without a cursor to start from the first page.`,
 				);

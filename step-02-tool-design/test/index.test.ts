@@ -390,6 +390,18 @@ describe("step-02-tool-design notes MCP server", () => {
 		expect(pastEndText).toContain("without a cursor");
 	});
 
+	it("rejects a cursor whose offset equals the note count instead of showing an empty page", async () => {
+		await createNote("First note", "One");
+		await createNote("Second note", "Two");
+		await createNote("Third note", "Three");
+
+		const atEnd = await callTool("list_notes", { cursor: "newest:3" });
+		const atEndText = expectToolError(atEnd);
+		expect(atEndText).toContain("past the end");
+		expect(atEndText).toContain("without a cursor");
+		expect(atEndText).not.toContain("Notes 4-3");
+	});
+
 	it("keeps 20 concurrent create_note calls isolated in KV", async () => {
 		const titles = Array.from({ length: 20 }, (_, i) => `Note ${String(i + 1).padStart(2, "0")}`);
 
