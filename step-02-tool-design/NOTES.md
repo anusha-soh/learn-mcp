@@ -33,6 +33,7 @@ Hours: in class ___ · at home ___ · total ___
 <Which model I used, what failed (the exact error or wrong figure), and what fixed it.>
 
 - **Fixed: `list_notes` pagination cursor did not remember its sort order.** The cursor was only an offset, so switching `sort` between paginated calls with the same cursor could return mismatched notes. Deferred until after instructions 4–6, then fixed: the cursor now encodes sort and offset (for example `newest:2` or `oldest:2`), continuing with a cursor keeps its saved sort even when `sort` is omitted, and an explicit conflicting `sort` returns a recoverable `isError` telling the model to omit `sort`, pass the cursor's order, or omit the cursor to start again.
+- **Fixed: `list_notes` cursor landing exactly at the end showed a malformed range.** With 3 notes, a cursor `newest:3` slipped past the `start > sorted.length` check and fell through to `slice(3, ...)`, showing `Notes 4-3 of 3`. Changed the check to `if (parsedCursor && start >= sorted.length)` so a cursor at or past the end returns the recoverable "past the end" error; the `parsedCursor` guard keeps `list_notes({})` on an empty list returning "No notes yet" instead of treating `0 >= 0` as past the end. Added a boundary test (`newest:3` with 3 notes); tests now 8/8.
 
 ### Done by hand or skipped
 
@@ -184,6 +185,38 @@ All four tools were picked correctly in both Claude and ChatGPT on natural phras
 - **ChatGPT** asked for confirmation once when the custom connector was added, then asked again only when `delete_note` (`destructiveHint: true`) was called; `list_notes`, `get_note` and `create_note` ran without per-call prompts.
 
 This is consistent with the spec's warning that annotations are advisory hints, not a security boundary the host must enforce per tool. ChatGPT's behaviour was consistent with the annotations (the destructive call prompted, read/create calls did not), while Claude's connector policy required blanket approval; each host decided how to act on the hints.
+
+## Running tests and the work-checker via WSL (after instruction 7)
+
+**WSL test timeouts.** Running `npm test` in WSL with the repo on `/mnt/c` timed out the first two tests at Vitest's 5s default (`returns 404 outside /mcp` ~5.2s, `lists the four notes tools...` ~5.0s). The stack pointed into `postMcp`'s `exports.default.fetch`; the 404 test does not even touch KV or `list_notes`, so the cause was the first Worker request cold-starting slowly across the Windows drive bridge, not the server code. On native Windows the same tests pass 8/8 in about 6s, and in WSL with a higher timeout all 8/8 passed (first request took ~15.5s). Fixed by adding `test: { testTimeout: 30_000 }` to step 02's `vitest.config.ts`; each later step's `vitest.config.ts` will need the same setting if tests are run in WSL on `/mnt/c`.
+
+**Why the work-checker runs in WSL, not Windows.** The checker skill files were not edited. On Windows its `selftest` passed only 35/38 because of Windows portability bugs in `scripts/check.py`: `run_cmd` tries to launch `npm` instead of `npm.CMD`, so `--run` gets `[WinError 2]` (exit 127) and reports typecheck/tests failed; and the selftest reads the saved UTF-8 report with the Windows default `cp1252` encoding, breaking two seal checks. On Windows `python3` is also the Microsoft Store stub, not Python. Running the checker in WSL avoids all three.
+
+**One-time WSL setup (already done).**
+
+- No re-clone: WSL uses the same Windows checkout at `/mnt/c/Users/HP/Desktop/Ksor/learn-mcp`.
+- Ran `git config --global core.autocrlf true` once in WSL so WSL git treats the Windows CRLF checkout as clean; without it WSL `git status` showed dozens of unchanged files as modified and the checker's git section would falsely flag them.
+- No Linux-side installs needed: WSL already has Python 3.12, Node 22 and npm 10, and OpenCode stays on Windows (it can call WSL through `wsl.exe`).
+- Added `test: { testTimeout: 30_000 }` to step 02's `vitest.config.ts`. Copy the same setting into each later step's `vitest.config.ts` when running the checker with `--run` in WSL.
+
+**How to run the checker via WSL for the rest of the bootcamp.**
+
+1. Selftest (first time in a session; expected `38 of 38 tests passed`):
+   ```bash
+   cd /mnt/c/Users/HP/Desktop/Ksor/learn-mcp
+   python3 .claude/skills/work-checker/scripts/check.py selftest
+   ```
+2. Check a step (add `--live` once its `/mcp` URL is in `NOTES.md`):
+   ```bash
+   python3 .claude/skills/work-checker/scripts/check.py stepcheck step-NN-name --run --save step-NN-name/step-check.md
+   ```
+   `--run` in WSL uses the Linux npm for typecheck and tests; `--save` writes the report into the same Windows folder. The skill's AI review half still runs in the agent/project thread.
+3. From the Windows agent (OpenCode), the same command through `wsl.exe`:
+   ```powershell
+   wsl.exe -- bash -lc "cd /mnt/c/Users/HP/Desktop/Ksor/learn-mcp && python3 .claude/skills/work-checker/scripts/check.py stepcheck step-NN-name --run --save step-NN-name/step-check.md"
+   ```
+
+**Step 02 test run (in WSL).** `selftest` passed 38/38. `stepcheck step-02-tool-design --run --live` reported `npm run typecheck` passes and `npm test` passes (8/8, ~12.7s), with all file, secret, git-hygiene and stack/tenancy rule checks passing. The open items were the still-blank `Hours:`, `Practice:` and Reflection lines, the uncommitted files, the missing tag, and one `--live` exception: Cloudflare answered HTTP 403 `Error 1010: Access denied` to the checker's request. A request with a browser User-Agent reached the Worker, so this is Cloudflare's edge/bot filtering blocking the checker's `Python-urllib` User-Agent, not the server being down; the real clients work. Because the skill is not edited, treat this 403 as a known lead if it appears on later steps.
 
 ## What I built and how to run it
 
