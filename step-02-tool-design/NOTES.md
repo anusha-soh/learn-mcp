@@ -1,6 +1,6 @@
 # Step 02 notes: Designing Good Tools
 
-Live server: <fill in after deploy: https://learn-mcp-step-02.soh-fde.workers.dev/mcp>
+Live server: https://learn-mcp-step-02.soh-fde.workers.dev/mcp
 Route: Semester edition
 AI workflow: Free route (OpenCode), following the [Quratulain Zero-Cost AI Workflow](../docs/quratulain-zero-cost-ai-workflow.md)
 Hours: in class 1.5 · at home 4 · total 5.5
