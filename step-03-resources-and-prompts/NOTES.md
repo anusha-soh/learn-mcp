@@ -51,6 +51,36 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 
 ### Done by hand or skipped
 
+- Created the KV namespace `learn-mcp-step-03-notes` myself with `npx cf kv namespaces create --title learn-mcp-step-03-notes` and gave the returned ID (`c5e674ee2cfa41f19c4183223a46e1a0`) to the agent for `cloudflare.config.ts`.
+
+## Primitives and build plan (instruction 2)
+
+### The three primitives and who controls each
+
+| Primitive | What it is | Who decides to use it | In this server |
+| --- | --- | --- | --- |
+| Tool | A function the model can call; may have side effects | The model | `list_notes`, `get_note`, `create_note`, `delete_note` |
+| Resource | Read-only data at a URI; read, not called | The host app or the user (attaches it to context) | none yet |
+| Prompt | A named message template with arguments | The user (picks it from a menu) | none yet |
+
+- **Resources are application-driven:** the host lists them with `resources/list` (plus `resources/templates/list` for patterns like `note://{id}`) and reads one with `resources/read`, which returns contents (text or blob). A missing resource is a JSON-RPC error (SDK 2.4.0 / spec 2026-07-28: `ResourceNotFoundError` → `-32602` with `data: { uri }`; clients also accept the older `-32002`), never an empty result. List and read results carry cache hints (`ttlMs`, `cacheScope`), and changes are announced with `notifications/resources/list_changed` to clients on a `subscriptions/listen` stream.
+- **Prompts are user-controlled:** the client lists them with `prompts/list` and gets messages from `prompts/get`. The handler only builds messages (no side effects) and arguments are strings. Prompts are still in the spec but rarely used; skills over MCP (step 10) do the reusable-procedure job better.
+- Tools stay model-controlled; the same note data will be reachable all three ways.
+
+### Plan for the notes server
+
+1. **Notes as resources** (in `src/index.ts`, inside `createServer()`):
+   - Register one resource template: `ResourceTemplate("note://{id}", { list })` via `server.registerResource("note", template, { title, description, mimeType: "text/plain", cacheHint }, readCallback)`.
+   - The list callback reads the same KV metadata `list_notes` uses and returns one resource per note: `uri: note://<uuid>`, `name`/`title` = note title, `description`, `mimeType: "text/plain"`. `resources/list` and `resources/templates/list` both answer from this.
+   - The read callback parses the id from the URI, validates it as a UUID, calls the existing `readNote(id)`, and returns `contents: [{ uri, mimeType: "text/plain", text: ... }]` (title and created time can wrap it). A missing or invalid note throws `ResourceNotFoundError` so the client gets the spec's JSON-RPC error instead of an empty result.
+   - Cache hints: `cacheScope: "private"` (notes become per-user from step 04) and a short `ttlMs` (to be set deliberately when writing the tests, since a note can be deleted at any time).
+   - Tools stay unchanged; `get_note` etc. keep working beside the resources.
+2. **List-changed notification:** call `handler.notify.resourcesChanged()` after `create_note` and `delete_note` succeed. It only reaches clients holding an open `subscriptions/listen` stream on the same handler instance, because the default `InMemoryServerEventBus` lives inside the Worker isolate; other isolates or non-listening clients get nothing, which is fine for this step because clients can re-list and no data is lost. Demo with two curl commands against `npm run dev`: one holds a `subscriptions/listen` stream open, the other creates a note while it is open.
+3. **The `summarize_notes` prompt:** register with `server.registerPrompt("summarize_notes", { title, description, argsSchema: z.object({ tag: z.string().trim().max(50).optional() }) }, handler)`. Arguments stay strings. The messages are instructions to the model (not the finished summary or the note text): e.g. a user message "Summarize my saved notes. Use `list_notes` to find them and `get_note` (or the `note://{id}` resources) to read them…", plus "focus on notes tagged <tag>" when `tag` is given. Notes have no tag field, so the tag filters by keyword in the prompt text. `prompts/list` shows it with optional `tag`; `prompts/get` returns the messages.
+4. **Design decision — missing note resource:** `resources/read` for a missing or invalid note returns a JSON-RPC error (`ResourceNotFoundError`: `-32602` with message `Resource not found: note://<id>` and `data: { uri }`), not a friendly error string and not an empty contents list. The host app displays errors, and there is no model reading a toolkit-style friendly error the way there is for a tool.
+5. **Tests and verification:** extend `test/index.test.ts` for the template advertised, `resources/list` includes created notes, `resources/read` returns the note text, a missing note gives a JSON-RPC error (not empty contents), `prompts/list` shows `summarize_notes` with optional `tag`, `prompts/get` returns messages with and without `tag`, and creating/deleting publishes a resources-changed event on the handler's bus. Then typecheck + tests, deploy, and check in Claude, Claude Desktop, ChatGPT and the MCP Inspector.
+6. **Later prompts (not instruction 2):** NOTES.md entries on why prompts are rare vs skills, and the tool/resource/prompt review of the whole server, then deploy and test.
+
 ## What I built and how to run it
 
 ## My decisions
@@ -59,6 +89,6 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 Practice: 
 
 ## Reflection
-- What I learned: Reps are the salespeople at Stockroom's customer companies who use the assistant all day with customers. Notes are short CRM-style account notes stored as text in Workers KV, scoped per user from step 4.
+- What I learned: Reps are the salespeople at Stockroom's customer companies who use the assistant all day with customers. Notes are short CRM-style account notes stored as text in Workers KV, scoped per user from step 4. Tools are different: with a tool, the server hands text back to the model, which reads it and can recover from a message like "Note X not found. Use list_notes." Resources skip the model — the app asks for `note://<id>` because the user attached it or opened it — and whatever comes back as a successful result is shown as the note's content. So returning `contents: []` or `contents: [{ text: "Not found" }]` would make the app show an empty note or the words "Not found" as if that were the note. Instead the server sends a proper JSON-RPC error, like a website returning a 404 rather than a 200 page that says "not found": a response with an error code and message that the host app recognizes as a failure and displays (or handles) accordingly.
 - What was hard, and how I got past it:
 - What I will learn next on my own:
