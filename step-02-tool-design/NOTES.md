@@ -255,3 +255,7 @@ Score: 14/15. Missed 2.
 - What I learned: The idea that really clicked this step was statelessness and Workers KV — understanding why a note saved in one copy of the Worker's memory would be invisible to the next request, and why a shared store like KV is the fix.
 - What was hard, and how I got past it: Nothing blocked me outright this step, but the Zod schema syntax itself — the specific chained methods like .min(), .max(), .enum() — is something I understand well enough to use and verify, but not yet well enough to say I've fully internalized. I didn't need to resolve it to finish the step; it's just something I'm flagging as still soft for myself. Separately, my self-test checker failed on Windows due to encoding/subprocess issues unrelated to my code, which I worked around by reading the checks manually, then properly resolved by running the checker in WSL.
 - What I will learn next, on my own: Mainly articulation — being able to explain and present what I built clearly, not just build it. Practically, I'm going to keep using WSL so my checks run reliably, and start writing NOTES.md's plan sections before I prompt the agent, not after.
+
+## Submission
+
+29 December 2026: pushed `main` and tag `step-02-done` to https://github.com/anusha-soh/learn-mcp and submitted the bootcamp form with the live server at https://learn-mcp-step-02.soh-fde.workers.dev/mcp.
