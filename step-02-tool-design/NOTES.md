@@ -26,7 +26,11 @@ All the requirements in this step's README checklist are met. npm run typecheck 
 
 ### The plan
 
-<The pieces, in order, and any decisions and why. Agreed with the AI, then checked by me.>
+1. Replace the demo tools (`greet`, `get_time`) with four notes tools — `list_notes`, `get_note`, `create_note`, `delete_note` — stored in Workers KV (`NOTES`), with tight Zod 4 schemas and clear descriptions.
+2. Give every tool structured output plus readable text, correct annotations, and recoverable `isError` results for missing notes and bad input.
+3. Add tests for CRUD, validation, pagination/sorting and concurrency; compare a bad vs good tool design (`bad-tool-example.ts` and `bad-vs-good-comparison.md`).
+4. Deploy `learn-mcp-step-02` and check all five test prompts in Claude and ChatGPT.
+5. Fix the `list_notes` cursor/sort bug (encode sort in the cursor, reject mismatched sort) and the end-of-list boundary before tagging, then verify typecheck, tests and the work-checker run from WSL.
 
 ### Problems and fixes
 
