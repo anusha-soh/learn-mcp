@@ -3,18 +3,18 @@
 Live server: <fill in after deploy: https://learn-mcp-step-02.soh-fde.workers.dev/mcp>
 Route: Semester edition
 AI workflow: Free route (OpenCode), following the [Quratulain Zero-Cost AI Workflow](../docs/quratulain-zero-cost-ai-workflow.md)
-Hours: in class ___ · at home ___ · total ___
+Hours: in class 1.5 · at home 4 · total 5.5
 
 ## Step 02 plan
 
 ### What I'm building
 
-<Fill in yourself, in one or two sentences: what this step adds to Stockroom's server.>
+Step 1 proved the basic connection works — a minimal server with two demo tools that Claude and ChatGPT could reach and call. Step 2 replaces those demo tools with four real ones — list_notes, get_note, create_note, delete_note — that let a sales rep save and look up account notes. The notes live in Workers KV instead of the Worker's own memory, because Cloudflare can hand any request to a different copy of the Worker, and a note saved by one copy needs to still be there when a later request lands on another copy.
 
 ### How I'll know it's done
 
-- <Checks that must pass: typecheck, tests, MCP Inspector, and Claude and ChatGPT picking the right notes tool>
-- <What I'll keep as proof: test results, screenshots (claude.png, chatgpt.png), the live /mcp URL>
+All the requirements in this step's README checklist are met. npm run typecheck and npm test pass. My KV namespace is set up correctly and bound to the Worker. I tested all four tools locally with the MCP Inspector and read the actual responses myself, not just a green test result. The server connects from both Claude and ChatGPT, and all five test prompts work as expected in both. All four tools — list_notes, get_note, create_note, delete_note — exist and respond correctly, including error cases like a missing note or an invalid ID.
+
 - Grade target: 9.5 out of 10, but any failed check means not done
 
 ### What the AI may do
@@ -220,18 +220,34 @@ This is consistent with the spec's warning that annotations are advisory hints, 
 
 ## What I built and how to run it
 
-<In your own words: what this step added to the server and the commands to run it.>
+This server lets you manage notes for Stockroom's sales reps — you can create a note, list your notes, read one note's full content, or delete a note. You can just ask the AI naturally (for example, "what notes have I saved?" or "read me the note about X") and it picks the right tool itself.
+
+To run it:
+
+```bash
+cd step-02-tool-design
+npm install
+npm run typecheck
+npm test
+npm run dev
+```
+
+Then point the MCP Inspector at the local /mcp URL that npm run dev prints, and call the four tools there to check them by hand. To deploy, run `npm run deploy`, then connect the live URL as a custom connector in Claude and ChatGPT.
 
 ## My decisions
 
-<The choices you made, including anything Claude proposed that you changed, refused or fixed, and why.>
+When I found the list_notes cursor/sort bug (switching sort between paginated calls with the same cursor could return mismatched notes), I chose not to fix it immediately. It wasn't blocking the rest of the step, and I didn't want to get stuck polishing one edge case while the bigger pieces (annotations, error handling, the bad-tool comparison) were still unbuilt. I wrote the bug down clearly in NOTES.md — what breaks and the planned fix — and committed to coming back to it before tagging the step. I did come back and fix it properly before deploying, encoding the sort order into the cursor itself and rejecting a mismatched one with a clear error, instead of leaving it silently wrong.
+
+I also caught a second, smaller edge case myself by reading the pagination code closely (a cursor landing exactly at the end of the list fell through to a malformed result instead of a clean "no more notes" message) — that wasn't something a failing test pointed to; I found it by actually reading what the code did at the boundary.
 
 ## Practice
 
-Practice: <your answers, given before you saw the key, e.g. 1 B, 2 D, 3 A, …>
+Practice: 1 B, 2 C, 3 C, 4 D, 5 A, 6 B, 7 D, 8 A, 9 C, 10 D, 11 A, 12 C, 13 D, 14 C, 15 B
+Score: 14/15. Missed 2.
+- Q2: I picked C (two new threads), the correct answer is A — the coordinator answers a quick question directly in the project conversation and routes the actual work to a new thread. Reread 12.6, Many sessions at once.
 
 ## Reflection
 
-- What I learned:
-- What was hard, and how I got past it:
-- What I will learn next on my own:
+- What I learned: The idea that really clicked this step was statelessness and Workers KV — understanding why a note saved in one copy of the Worker's memory would be invisible to the next request, and why a shared store like KV is the fix.
+- What was hard, and how I got past it: Nothing blocked me outright this step, but the Zod schema syntax itself — the specific chained methods like .min(), .max(), .enum() — is something I understand well enough to use and verify, but not yet well enough to say I've fully internalized. I didn't need to resolve it to finish the step; it's just something I'm flagging as still soft for myself. Separately, my self-test checker failed on Windows due to encoding/subprocess issues unrelated to my code, which I worked around by reading the checks manually, then properly resolved by running the checker in WSL.
+- What I will learn next, on my own: Mainly articulation — being able to explain and present what I built clearly, not just build it. Practically, I'm going to keep using WSL so my checks run reliably, and start writing NOTES.md's plan sections before I prompt the agent, not after.
