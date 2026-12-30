@@ -53,7 +53,7 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 - **WSL `npm run typecheck` failed with a workerd platform mismatch.** `step-03`'s `node_modules` had been installed on Windows, so only `@cloudflare/workerd-windows-64` was present and WSL needed `@cloudflare/workerd-linux-64`. Ran `npm install` once in WSL inside `step-03-resources-and-prompts/` (added 14 packages); `npm run typecheck` then passed and `npm test` passed 11/11 in 18.24s (first test 7.97s cold start — the 30s timeout works).
 - **WSL `npm install` modified `package-lock.json`.** WSL's npm rewrote `"devOptional": true` to `"dev": true` on optional platform packages (42 insertions, 3 deletions, no version changes). Reverted with `git checkout -- package-lock.json`; the installed Linux `workerd` stayed in `node_modules`.
 - **MCP Inspector would not start: port 6274 already in use.** A stale Inspector was still running (holding 6274 and its 6275/6278 app ports). Closed the old Inspector and relaunched fresh with `--server-url http://localhost:5173/mcp --transport http`; it connected to `localhost:5173/mcp` with 200s (the keychain/secret-file warnings are harmless for this server).
-- **Inspector connected in legacy era (MCP 2025-11-25), not 2026-07-28.** The Inspector defaults to the legacy protocol era; relaunch with `--protocol-era modern` before checking the modern path (for example the cache hints) by hand. The server already negotiates 2026-07-28 and the modern path is covered by tests; no server change is needed.
+- **Inspector connected in legacy era (MCP 2025-11-25), not 2026-07-28.** The Inspector web client defaults `protocolEra` to `legacy` on purpose: a debugging tool must not auto-probe, because a `server/discover` probe stalls against silent legacy stdio servers and pollutes the transcript it exists to record. Legacy runs a plain `initialize` and lands on 2025-11-25. Fixed by relaunching with `--protocol-era modern` (the flag needs an ad-hoc target on the web client): it pins exactly 2026-07-28 and fails loudly against a non-modern server. No server change was needed.
 
 ### Done by hand or skipped
 
@@ -105,14 +105,26 @@ Implemented in `src/index.ts` with 3 new tests in `test/index.test.ts`; committe
 
 **Checks.** `npm run typecheck` passed, `npm test` 11/11 passed: the 8 copied tests plus 3 new resource tests — template advertised, list and read; `-32602` with `data.uri` for missing, malformed and deleted notes; and `ttlMs: 0` with `cacheScope: "private"` on a 2026-07-28 request. `.dev.vars.example` updated to say Step 03. The agent verified the list-changed event with the two curl commands against `npm run dev`; automating it in Vitest was skipped (see Problems and fixes and Done by hand or skipped).
 
-## Manual checks (local, in progress)
+## Manual checks (local)
+
+**Inspector launch, modern era** (with `npm run dev` serving `http://localhost:5173/mcp`):
+
+```bash
+cd /mnt/c/Users/HP/Desktop/Ksor/learn-mcp/step-03-resources-and-prompts
+npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --transport http --protocol-era modern
+```
 
 - **WSL checks (done):** after the one-time WSL `npm install`, `npm run typecheck` passed and `npm test` passed 11/11 in 18.24s (first test 7.97s cold start; 30s timeout in `vitest.config.ts` holds). See Problems and fixes for the platform mismatch and the reverted `package-lock.json`.
 - **Dev server (done):** `npm run dev` serving local `http://localhost:5173/mcp`.
-- **MCP Inspector (connected, paused):** connected ad-hoc to `http://localhost:5173/mcp` (`--server-url ... --transport http`; the "Read-only session" banner is expected). It negotiated MCP 2025-11-25 (legacy era), so relaunch with `--protocol-era modern` to check the 2026-07-28 path by hand.
+- **MCP Inspector (done, modern era):** connected ad-hoc to `http://localhost:5173/mcp`; server card showed **MCP 2026-07-28** and all requests returned 200 (the "Read-only session" banner is expected with `--server-url`).
+  - Resources tab: Templates (1) `note://{id}` — "Stockroom note", `text/plain`, "A saved Stockroom note, read-only. Read it at note://<id> or attach it to a chat."; URIs list showed 3 earlier notes (`Curl demo`, `Glaze check`, `Hotel Lira call`) from earlier local runs and the agent's curl demo.
+  - Tools → `create_note` with `manual check` / `hello from the manual check`: created id `42660cbc-6ddc-4ebf-89ad-2bc0ecc26276`; structured output had id, title, content, createdAt. Resources tab showed the orange **List updated** dot (the `notifications/resources/list_changed` hint; the `URIs (3)` count stays stale until **Refresh**).
+  - Resources → read `note://42660cbc-6ddc-4ebf-89ad-2bc0ecc26276`: content `hello from the manual check`, `text/plain`, last updated 30/12/2026 10:36:37.
+  - Template with `id` = `00000000-0000-4000-8000-000000000000` → Read Error `Resource not found: note://00000000-0000-4000-8000-000000000000` (JSON-RPC `-32602` inside the response body; the HTTP POST still shows 200, which is normal for JSON-RPC). `not-a-uuid` goes through the same validation and `ResourceNotFoundError` and is covered by the Vitest test.
+  - Tools → `delete_note` with that id: `Deleted note "manual check"`, structured output `deletedNote`; **List updated** dot fired again.
+  - Read the deleted id again → Read Error `Resource not found: note://42660cbc-6ddc-4ebf-89ad-2bc0ecc26276`.
 - **Still to do by hand:**
-  - Inspector Resources tab: template `note://{id}` ("Stockroom note", `text/plain`), list (empty or earlier notes), `create_note` ("Manual check" / "Hello from the manual check"), read `note://<uuid>` returns the content, missing/malformed UUID returns `-32602` with `data.uri`, `delete_note` then read again returns the same error.
-  - My own two-terminal PowerShell curl demo of `notifications/resources/list_changed`.
+  - My own two-terminal PowerShell curl demo of `notifications/resources/list_changed` (the agent's demo is recorded under Done by hand or skipped).
   - After prompt 4: prompt checks (`prompts/list`, `prompts/get` with/without `tag`, and in Inspector's Prompts tab).
   - After deploy: live server checks in fresh chats in Claude and ChatGPT (or record how ChatGPT shows resources/prompts and use MCP Inspector), screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
 
