@@ -1,7 +1,7 @@
 # Lesson progress
 
 - Step: 03 — Resources and Prompts (`step-03-resources-and-prompts/`)
-- Last finished: prompt 3 resources + notifications — `note://{id}` template lists/reads notes, missing or invalid notes return `-32602` with `data.uri`, reads are `cacheScope: "private"` with `ttlMs: 0`, and create/delete call `handler.notify.resourcesChanged()`; typecheck and 11 tests pass, and the list-changed event was seen live on `npm run dev`.
-- Next: prompt 4 — review and commit the prompt 3 changes in GitHub Desktop (suggested message: `step-03: publish notes as resources with list-changed notifications`), then add the `summarize_notes` prompt with optional `tag` and the NOTES.md entry on prompts vs skills.
-- Check again: who controls tools, resources and prompts; why a missing resource is a JSON-RPC error; why notifications only reach open `subscriptions/listen` streams on the same handler/isolate.
-- Reminder for later: prompt 5 review in NOTES.md, prompt 6 deploy + manual tests, practice questions, "Talk it through with your teacher", submission checklist, commit and tag `step-03-done`.
+- Last finished: prompt 4 `summarize_notes` — registered prompt with optional `tag` (keyword or meaning match), side-effect-free user message pointing at `list_notes`/`get_note`/`note://` resources; 4 prompt tests added, typecheck and 15/15 tests pass; NOTES.md covers prompts vs skills over MCP.
+- Next: review and commit the prompt 4 changes in GitHub Desktop (suggested message: `step-03: add summarize_notes prompt and prompts-vs-skills notes`), then prompt 5 — review the whole server and record in NOTES.md whether each feature is a tool, resource or prompt and why.
+- Check again: who picks a prompt vs a skill; when each loads; why prompts are rarely used today.
+- Reminder for later: prompt 5 NOTES.md review, prompt 6 deploy + manual tests (Inspector Prompts tab, Claude, ChatGPT), practice questions, "Talk it through with your teacher", submission checklist, commit and tag `step-03-done`.

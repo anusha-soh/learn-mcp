@@ -433,6 +433,79 @@ function createServer(): McpServer {
 		},
 	);
 
+	// A prompt is a user-picked message template. Its handler only builds the
+	// messages; the model then chooses the notes tools on its own. Prompt
+	// arguments are strings, and this schema tells clients that `tag` is optional.
+	server.registerPrompt(
+		"summarize_notes",
+		{
+			title: "Summarize Notes",
+			description:
+				"Summarize saved Stockroom notes, optionally only those about a given tag or topic.",
+			argsSchema: z.object({
+				tag: z
+					.string({ error: "must be text" })
+					.trim()
+					.min(1, "must be 1-50 characters and not blank after trimming spaces")
+					.max(50, "must be 50 characters or fewer")
+					.optional()
+					.describe(
+						"Optional topic to focus the summary on. Notes have no tag field, so the model matches it by keyword or meaning. 1-50 characters.",
+					),
+			}),
+		},
+		({ tag }) => {
+			const steps = [
+				"Call list_notes to see the saved notes. If it returns a nextCursor, call list_notes again with that cursor until you have seen every note.",
+				"Read each note's full content with get_note, or from its note://<id> resource if the note is attached to this conversation.",
+			];
+			const closing = "Do not create, edit or delete any notes.";
+
+			if (tag === undefined) {
+				return {
+					messages: [
+						{
+							role: "user" as const,
+							content: {
+								type: "text" as const,
+								text: [
+									"Summarize my saved Stockroom notes.",
+									"",
+									"Use the notes tools and resources to gather them:",
+									...steps.map((step, index) => `${index + 1}. ${step}`),
+									`${steps.length + 1}. Write a concise summary of what the notes say, grouping related notes by topic and naming each note by its title. Include dates or numbers only when a note states them; do not invent details. If there are no notes, say so.`,
+									"",
+									closing,
+								].join("\n"),
+							},
+						},
+					],
+				};
+			}
+
+			return {
+				messages: [
+					{
+						role: "user" as const,
+						content: {
+							type: "text" as const,
+							text: [
+								`Summarize my saved Stockroom notes about "${tag}".`,
+								"",
+								"Use the notes tools and resources to gather them:",
+								...steps.map((step, index) => `${index + 1}. ${step}`),
+								`${steps.length + 1}. Treat "${tag}" as a topic, not a stored field: select notes that match it by keyword or by meaning, even when they do not use the exact words.`,
+								`${steps.length + 2}. Write a concise summary of the matching notes, grouping related notes by topic and naming each note by its title. Include dates or numbers only when a note states them; do not invent details. If no notes match "${tag}", say so plainly.`,
+								"",
+								closing,
+							].join("\n"),
+						},
+					},
+				],
+			};
+		},
+	);
+
 	return server;
 }
 

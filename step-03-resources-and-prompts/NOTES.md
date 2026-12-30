@@ -105,6 +105,24 @@ Implemented in `src/index.ts` with 3 new tests in `test/index.test.ts`; committe
 
 **Checks.** `npm run typecheck` passed, `npm test` 11/11 passed: the 8 copied tests plus 3 new resource tests — template advertised, list and read; `-32602` with `data.uri` for missing, malformed and deleted notes; and `ttlMs: 0` with `cacheScope: "private"` on a 2026-07-28 request. `.dev.vars.example` updated to say Step 03. The agent verified the list-changed event with the two curl commands against `npm run dev`; automating it in Vitest was skipped (see Problems and fixes and Done by hand or skipped).
 
+## The summarize_notes prompt and why skills took over (instruction 4)
+
+**Prompt.** Registered one prompt with `server.registerPrompt("summarize_notes", ...)` at the end of `createServer()`:
+
+- `argsSchema: z.object({ tag: z.string().trim().min(1).max(50).optional() })`. `prompts/list` advertises `summarize_notes` ("Summarize Notes") with one optional argument, `tag`, marked `required: false`.
+- The handler has no side effects; it only builds one `user` message. The message tells the model to call `list_notes` (following `nextCursor` until every note has been seen), read the notes with `get_note` or from an attached `note://<id>` resource, then summarize, naming each note by title and not inventing details. With `tag`, it adds that the tag is a topic, not a stored field, so the model matches notes by keyword or by meaning, and says so plainly if nothing matches. It ends with "Do not create, edit or delete any notes."
+- A blank or over-50-character `tag` is rejected by Zod as invalid params (`-32602`) before the handler runs.
+
+**Why MCP prompts are rarely used today.** Prompts are still in the 2026-07-28 spec and are not deprecated, but MCP's maintainers say they have mostly fallen out of use. They depend on the client: the user has to find the prompt in a menu or slash command that each app may or may not build for a connector, then pick it before the model starts. Arguments are strings only, the messages are fixed by the server, and the model cannot decide to load a prompt on its own mid-task. Tools the model can call and skills it can load on demand now cover most of the jobs prompts were meant for, so this step keeps the prompt small.
+
+**How a skill served over MCP (step 10) differs.**
+
+- **Who picks it:** A prompt is picked by the user from a menu (or slash command); the model never picks a prompt. A skill is advertised to the model with a name and description, and the model decides to use it when the user's request matches that description. (The client still asks the user to approve loading a skill from a server, and asks again when the skill's content changes.)
+- **When it loads:** A prompt is fetched with `prompts/get` when the user selects it, and its messages enter the conversation at that moment. A skill uses progressive disclosure: only its short metadata sits in context up front, and the full instructions (plus any files, read through `resources/read`) load on demand, mid-conversation, when the model needs them. It costs little context until used.
+- **Why it works better across clients:** A skill travels through `skills/list`, `skills/get` and `resources/read` — MCP features every client already supports — instead of relying on each app to build a prompt menu for connectors. The procedure lives on the server, versioned next to the tools it uses, so every connected client gets the same playbook and updates without users installing anything. Because the server authenticates callers, it can also serve a shared skill plus one built for each company. Skills over MCP is still a beta extension with rolling client support (Claude public beta, ChatGPT partial as of late 2026), so check the client support matrix; prompts stay in the spec for simple user-triggered templates.
+
+**Checks.** `npm run typecheck` passed and `npm test` 15/15 passed: the 11 earlier tests plus 4 prompt tests — `prompts/list` advertises `summarize_notes` with optional `tag`; `prompts/get` without a tag points at `list_notes`, `nextCursor`, `get_note` and `note://<id>`; a tag is trimmed and asks for keyword or meaning matches; blank and over-long tags return `-32602`. The Inspector Prompts-tab manual check is still to do.
+
 ## Manual checks (local)
 
 **Inspector launch, modern era** (with `npm run dev` serving `http://localhost:5173/mcp`):

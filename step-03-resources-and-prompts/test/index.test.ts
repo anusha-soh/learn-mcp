@@ -53,6 +53,24 @@ interface ResourceContent {
 	text?: string;
 }
 
+interface PromptArgumentInfo {
+	name: string;
+	description?: string;
+	required?: boolean;
+}
+
+interface PromptInfo {
+	name: string;
+	title?: string;
+	description?: string;
+	arguments?: PromptArgumentInfo[];
+}
+
+interface PromptMessageInfo {
+	role: string;
+	content: { type: string; text?: string };
+}
+
 interface JsonRpcResponse {
 	jsonrpc: string;
 	id: number | string | null;
@@ -60,6 +78,8 @@ interface JsonRpcResponse {
 		tools?: ToolInfo[];
 		resources?: ResourceInfo[];
 		resourceTemplates?: ResourceTemplateInfo[];
+		prompts?: PromptInfo[];
+		messages?: PromptMessageInfo[];
 		contents?: ResourceContent[];
 		ttlMs?: number;
 		cacheScope?: string;
@@ -124,6 +144,15 @@ async function callResource(uri: string): Promise<JsonRpcResponse> {
 		id: 1,
 		method: "resources/read",
 		params: { uri },
+	});
+}
+
+async function getPrompt(name: string, args?: Record<string, string>): Promise<JsonRpcResponse> {
+	return postMcp({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "prompts/get",
+		params: args === undefined ? { name } : { name, arguments: args },
 	});
 }
 
@@ -613,4 +642,72 @@ describe("step-03-resources-and-prompts resources and notifications", () => {
 	// stream and the later request as separate request contexts and rejects the
 	// cross-request write, so this behavior is verified against `npm run dev`
 	// with the curl `subscriptions/listen` + `create_note` commands instead.
+});
+
+describe("step-03-resources-and-prompts prompts", () => {
+	it("advertises summarize_notes with an optional tag argument", async () => {
+		const listed = await postMcp({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "prompts/list",
+			params: {},
+		});
+		expect(listed.error).toBeUndefined();
+		expect(listed.result?.prompts).toEqual([
+			{
+				name: "summarize_notes",
+				title: "Summarize Notes",
+				description:
+					"Summarize saved Stockroom notes, optionally only those about a given tag or topic.",
+				arguments: [
+					{
+						name: "tag",
+						description:
+							"Optional topic to focus the summary on. Notes have no tag field, so the model matches it by keyword or meaning. 1-50 characters.",
+						required: false,
+					},
+				],
+			},
+		]);
+	});
+
+	it("runs summarize_notes without a tag by telling the model to use the notes tools and resources", async () => {
+		const res = await getPrompt("summarize_notes");
+		expect(res.error).toBeUndefined();
+		expect(res.result?.messages).toHaveLength(1);
+		const message = res.result?.messages?.[0];
+		expect(message?.role).toBe("user");
+		expect(message?.content.type).toBe("text");
+		const text = message?.content.text ?? "";
+		expect(text).toContain("Summarize my saved Stockroom notes.");
+		expect(text).toContain("list_notes");
+		expect(text).toContain("nextCursor");
+		expect(text).toContain("get_note");
+		expect(text).toContain("note://<id>");
+		expect(text).toContain("Do not create, edit or delete any notes.");
+	});
+
+	it("passes a trimmed tag and asks for keyword or semantic matches", async () => {
+		const res = await getPrompt("summarize_notes", { tag: "  Karachi Foods  " });
+		expect(res.error).toBeUndefined();
+		const message = res.result?.messages?.[0];
+		expect(message?.role).toBe("user");
+		const text = message?.content.text ?? "";
+		expect(text).toContain('Summarize my saved Stockroom notes about "Karachi Foods".');
+		expect(text).toContain("keyword or by meaning");
+		expect(text).toContain('If no notes match "Karachi Foods", say so plainly.');
+		expect(text).toContain("list_notes");
+		expect(text).toContain("get_note");
+		expect(text).toContain("note://<id>");
+	});
+
+	it("rejects a blank or over-long tag as invalid params", async () => {
+		const blank = await getPrompt("summarize_notes", { tag: "   " });
+		expect(blank.result).toBeUndefined();
+		expect(blank.error?.code).toBe(-32602);
+
+		const tooLong = await getPrompt("summarize_notes", { tag: "a".repeat(51) });
+		expect(tooLong.result).toBeUndefined();
+		expect(tooLong.error?.code).toBe(-32602);
+	});
 });
