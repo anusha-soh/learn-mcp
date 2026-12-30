@@ -49,9 +49,16 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 
 ### Problems and fixes
 
+- **Skipped: automated test for the list-changed notification.** The plan called for a test that creating/deleting publishes a resources-changed event, but Workers Vitest treats the open SSE `subscriptions/listen` stream and a second request writing a note as separate request contexts and rejects writing into the open SSE stream from the second request. So the notification is not automated in `test/index.test.ts` and the agent demonstrated it against `npm run dev` with the two curl commands instead (see Done by hand or skipped). Production note: the event is best-effort — a stream in a different Worker isolate from the create/delete will not receive it.
+- **WSL `npm run typecheck` failed with a workerd platform mismatch.** `step-03`'s `node_modules` had been installed on Windows, so only `@cloudflare/workerd-windows-64` was present and WSL needed `@cloudflare/workerd-linux-64`. Ran `npm install` once in WSL inside `step-03-resources-and-prompts/` (added 14 packages); `npm run typecheck` then passed and `npm test` passed 11/11 in 18.24s (first test 7.97s cold start — the 30s timeout works).
+- **WSL `npm install` modified `package-lock.json`.** WSL's npm rewrote `"devOptional": true` to `"dev": true` on optional platform packages (42 insertions, 3 deletions, no version changes). Reverted with `git checkout -- package-lock.json`; the installed Linux `workerd` stayed in `node_modules`.
+- **MCP Inspector would not start: port 6274 already in use.** A stale Inspector was still running (holding 6274 and its 6275/6278 app ports). Closed the old Inspector and relaunched fresh with `--server-url http://localhost:5173/mcp --transport http`; it connected to `localhost:5173/mcp` with 200s (the keychain/secret-file warnings are harmless for this server).
+- **Inspector connected in legacy era (MCP 2025-11-25), not 2026-07-28.** The Inspector defaults to the legacy protocol era; relaunch with `--protocol-era modern` before checking the modern path (for example the cache hints) by hand. The server already negotiates 2026-07-28 and the modern path is covered by tests; no server change is needed.
+
 ### Done by hand or skipped
 
 - Created the KV namespace `learn-mcp-step-03-notes` myself with `npx cf kv namespaces create --title learn-mcp-step-03-notes` and gave the returned ID (`c5e674ee2cfa41f19c4183223a46e1a0`) to the agent for `cloudflare.config.ts`.
+- The agent demonstrated the list-changed notification with two PowerShell terminals against `npm run dev` (`http://localhost:5173/mcp`): Terminal 1 held a `subscriptions/listen` POST open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`), Terminal 2 called `create_note`, and Terminal 1 printed the acknowledgement followed by `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. Automating this in Vitest was skipped (see Problems and fixes); I still need to run this two-terminal demo myself (see Manual checks).
 
 ## Primitives and build plan (instruction 2)
 
@@ -60,8 +67,8 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 | Primitive | What it is | Who decides to use it | In this server |
 | --- | --- | --- | --- |
 | Tool | A function the model can call; may have side effects | The model | `list_notes`, `get_note`, `create_note`, `delete_note` |
-| Resource | Read-only data at a URI; read, not called | The host app or the user (attaches it to context) | none yet |
-| Prompt | A named message template with arguments | The user (picks it from a menu) | none yet |
+| Resource | Read-only data at a URI; read, not called | The host app or the user (attaches it to context) | `note://{id}` template (added in instruction 3) |
+| Prompt | A named message template with arguments | The user (picks it from a menu) | none yet (`summarize_notes` comes in instruction 4) |
 
 - **Resources are application-driven:** the host lists them with `resources/list` (plus `resources/templates/list` for patterns like `note://{id}`) and reads one with `resources/read`, which returns contents (text or blob). A missing resource is a JSON-RPC error (SDK 2.4.0 / spec 2026-07-28: `ResourceNotFoundError` → `-32602` with `data: { uri }`; clients also accept the older `-32002`), never an empty result. List and read results carry cache hints (`ttlMs`, `cacheScope`), and changes are announced with `notifications/resources/list_changed` to clients on a `subscriptions/listen` stream.
 - **Prompts are user-controlled:** the client lists them with `prompts/list` and gets messages from `prompts/get`. The handler only builds messages (no side effects) and arguments are strings. Prompts are still in the spec but rarely used; skills over MCP (step 10) do the reusable-procedure job better.
@@ -80,6 +87,34 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 4. **Design decision — missing note resource:** `resources/read` for a missing or invalid note returns a JSON-RPC error (`ResourceNotFoundError`: `-32602` with message `Resource not found: note://<id>` and `data: { uri }`), not a friendly error string and not an empty contents list. The host app displays errors, and there is no model reading a toolkit-style friendly error the way there is for a tool.
 5. **Tests and verification:** extend `test/index.test.ts` for the template advertised, `resources/list` includes created notes, `resources/read` returns the note text, a missing note gives a JSON-RPC error (not empty contents), `prompts/list` shows `summarize_notes` with optional `tag`, `prompts/get` returns messages with and without `tag`, and creating/deleting publishes a resources-changed event on the handler's bus. Then typecheck + tests, deploy, and check in Claude, Claude Desktop, ChatGPT and the MCP Inspector.
 6. **Later prompts (not instruction 2):** NOTES.md entries on why prompts are rare vs skills, and the tool/resource/prompt review of the whole server, then deploy and test.
+
+## Resources and list-changed notifications (instruction 3)
+
+Implemented in `src/index.ts` with 3 new tests in `test/index.test.ts`; committed as `fe1ad87`. No prompt code or tests added yet.
+
+**Shared helpers.** Extracted `listNoteSummaries()` and `sortNoteSummaries()` out of `list_notes` so the resource list callback uses the same KV metadata listing and sorting as the tool; `list_notes` behavior is unchanged (all 8 copied tests still pass).
+
+**Resource template.** Registered one template with `server.registerResource("note", new ResourceTemplate("note://{id}", { list }), { title, description, mimeType: "text/plain", cacheHint }, readCallback)`:
+
+- `resources/list` returns one resource per note: `uri: note://<uuid>`, `name` and `title` = note title, `description` with the created time, `mimeType: "text/plain"`; sorted newest first.
+- `resources/read` validates `{id}` as a UUID, reads the note from KV, and returns `contents: [{ uri, mimeType: "text/plain", text: note.content }]`.
+- A missing, malformed or deleted note throws `ResourceNotFoundError(uri.href)`, which the client receives as JSON-RPC `-32602` with `data: { uri }` — never an empty contents list or a "not found" text result.
+- `cacheHint` is `{ ttlMs: 0, cacheScope: "private" }`: private because notes become per-user from step 04, and uncacheable because a note can be deleted at any time.
+
+**List-changed notification.** `handler.notify.resourcesChanged()` is called after successful `create_note` and `delete_note`. It only reaches clients holding an open `subscriptions/listen` stream on the same handler instance and Worker isolate, because the default `InMemoryServerEventBus` is in-process. Clients that aren't listening, closed their stream, or hit another isolate get nothing; that's fine for this step because the notification is only a hint to re-list, no data is lost, and clients get the correct list on their next `resources/list`. A note created in a different isolate would not reach an open stream.
+
+**Checks.** `npm run typecheck` passed, `npm test` 11/11 passed: the 8 copied tests plus 3 new resource tests — template advertised, list and read; `-32602` with `data.uri` for missing, malformed and deleted notes; and `ttlMs: 0` with `cacheScope: "private"` on a 2026-07-28 request. `.dev.vars.example` updated to say Step 03. The agent verified the list-changed event with the two curl commands against `npm run dev`; automating it in Vitest was skipped (see Problems and fixes and Done by hand or skipped).
+
+## Manual checks (local, in progress)
+
+- **WSL checks (done):** after the one-time WSL `npm install`, `npm run typecheck` passed and `npm test` passed 11/11 in 18.24s (first test 7.97s cold start; 30s timeout in `vitest.config.ts` holds). See Problems and fixes for the platform mismatch and the reverted `package-lock.json`.
+- **Dev server (done):** `npm run dev` serving local `http://localhost:5173/mcp`.
+- **MCP Inspector (connected, paused):** connected ad-hoc to `http://localhost:5173/mcp` (`--server-url ... --transport http`; the "Read-only session" banner is expected). It negotiated MCP 2025-11-25 (legacy era), so relaunch with `--protocol-era modern` to check the 2026-07-28 path by hand.
+- **Still to do by hand:**
+  - Inspector Resources tab: template `note://{id}` ("Stockroom note", `text/plain`), list (empty or earlier notes), `create_note` ("Manual check" / "Hello from the manual check"), read `note://<uuid>` returns the content, missing/malformed UUID returns `-32602` with `data.uri`, `delete_note` then read again returns the same error.
+  - My own two-terminal PowerShell curl demo of `notifications/resources/list_changed`.
+  - After prompt 4: prompt checks (`prompts/list`, `prompts/get` with/without `tag`, and in Inspector's Prompts tab).
+  - After deploy: live server checks in fresh chats in Claude and ChatGPT (or record how ChatGPT shows resources/prompts and use MCP Inspector), screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
 
 ## What I built and how to run it
 
