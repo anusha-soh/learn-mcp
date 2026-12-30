@@ -58,7 +58,7 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 ### Done by hand or skipped
 
 - Created the KV namespace `learn-mcp-step-03-notes` myself with `npx cf kv namespaces create --title learn-mcp-step-03-notes` and gave the returned ID (`c5e674ee2cfa41f19c4183223a46e1a0`) to the agent for `cloudflare.config.ts`.
-- The agent demonstrated the list-changed notification with two PowerShell terminals against `npm run dev` (`http://localhost:5173/mcp`): Terminal 1 held a `subscriptions/listen` POST open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`), Terminal 2 called `create_note`, and Terminal 1 printed the acknowledgement followed by `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. Automating this in Vitest was skipped (see Problems and fixes); I still need to run this two-terminal demo myself (see Manual checks).
+- The agent and I each demonstrated the list-changed notification with two PowerShell terminals against `npm run dev` (`http://localhost:5173/mcp`): Terminal 1 held a `subscriptions/listen` POST open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`), Terminal 2 called `create_note`, and Terminal 1 printed the acknowledgement followed by `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. Automating this in Vitest was skipped (see Problems and fixes).
 
 ## Primitives and build plan (instruction 2)
 
@@ -123,8 +123,8 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
   - Template with `id` = `00000000-0000-4000-8000-000000000000` → Read Error `Resource not found: note://00000000-0000-4000-8000-000000000000` (JSON-RPC `-32602` inside the response body; the HTTP POST still shows 200, which is normal for JSON-RPC). `not-a-uuid` goes through the same validation and `ResourceNotFoundError` and is covered by the Vitest test.
   - Tools → `delete_note` with that id: `Deleted note "manual check"`, structured output `deletedNote`; **List updated** dot fired again.
   - Read the deleted id again → Read Error `Resource not found: note://42660cbc-6ddc-4ebf-89ad-2bc0ecc26276`.
+- **Two-terminal PowerShell curl demo (done, by me):** Terminal 1 held a `subscriptions/listen` stream open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`, subscription id `99`) and printed the `notifications/subscriptions/acknowledged` ack (`{"notifications":{"resourcesListChanged":true}}`, `subscriptionId: 99`) plus `: keepalive` comments. Terminal 2 called `create_note` with title `Curl demo 2` and content `Hello from my own curl demo`; it returned note id `643a5b47-7929-4f9a-b13d-302162ca83ab` (`createdAt` `2026-12-30T10:32:53.599Z`). Terminal 1 then printed `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. The note stays in the local dev KV (fine; local only).
 - **Still to do by hand:**
-  - My own two-terminal PowerShell curl demo of `notifications/resources/list_changed` (the agent's demo is recorded under Done by hand or skipped).
   - After prompt 4: prompt checks (`prompts/list`, `prompts/get` with/without `tag`, and in Inspector's Prompts tab).
   - After deploy: live server checks in fresh chats in Claude and ChatGPT (or record how ChatGPT shows resources/prompts and use MCP Inspector), screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
 
