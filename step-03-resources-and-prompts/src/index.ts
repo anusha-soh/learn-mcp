@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, ResourceNotFoundError, ResourceTemplate } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 
@@ -91,6 +91,42 @@ async function readNote(id: string): Promise<Note | null> {
 	}
 }
 
+// KV lists keys in key order, not creation order, so gather the summaries
+// (metadata only) and sort them here. The notes demo has a small number of
+// notes; step 5 moves this to a real database.
+async function listNoteSummaries(): Promise<NoteSummary[]> {
+	const summaries: NoteSummary[] = [];
+	let kvCursor: string | undefined;
+	do {
+		const page = await env.NOTES.list({
+			prefix: NOTE_PREFIX,
+			cursor: kvCursor,
+			limit: 1000,
+		});
+		for (const key of page.keys) {
+			const metadata = NoteMetadataSchema.safeParse(key.metadata);
+			if (metadata.success) {
+				summaries.push({
+					id: key.name.slice(NOTE_PREFIX.length),
+					...metadata.data,
+				});
+			}
+		}
+		kvCursor = page.list_complete ? undefined : page.cursor;
+	} while (kvCursor);
+	return summaries;
+}
+
+function sortNoteSummaries(summaries: NoteSummary[], order: SortOrder): NoteSummary[] {
+	return summaries.sort((a, b) => {
+		const byDate =
+			order === "newest"
+				? b.createdAt.localeCompare(a.createdAt)
+				: a.createdAt.localeCompare(b.createdAt);
+		return byDate || (order === "newest" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id));
+	});
+}
+
 /**
  * Build a fresh MCP server per request so no request or client state
  * can ever be shared across concurrent requests in the same Worker isolate.
@@ -151,41 +187,7 @@ function createServer(): McpServer {
 				);
 			}
 			const effectiveSort: SortOrder = parsedCursor ? parsedCursor.sort : (sort ?? "newest");
-
-			const summaries: NoteSummary[] = [];
-			let kvCursor: string | undefined;
-
-			// KV lists keys in key order, not creation order, so gather the
-			// summaries (metadata only) and sort them here. The notes demo has a
-			// small number of notes; step 5 moves this to a real database.
-			do {
-				const page = await env.NOTES.list({
-					prefix: NOTE_PREFIX,
-					cursor: kvCursor,
-					limit: 1000,
-				});
-				for (const key of page.keys) {
-					const metadata = NoteMetadataSchema.safeParse(key.metadata);
-					if (metadata.success) {
-						summaries.push({
-							id: key.name.slice(NOTE_PREFIX.length),
-							...metadata.data,
-						});
-					}
-				}
-				kvCursor = page.list_complete ? undefined : page.cursor;
-			} while (kvCursor);
-
-			const sorted = summaries.sort((a, b) => {
-				const byDate =
-					effectiveSort === "newest"
-						? b.createdAt.localeCompare(a.createdAt)
-						: a.createdAt.localeCompare(b.createdAt);
-				return (
-					byDate ||
-					(effectiveSort === "newest" ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id))
-				);
-			});
+			const sorted = sortNoteSummaries(await listNoteSummaries(), effectiveSort);
 
 			const start = parsedCursor ? parsedCursor.offset : 0;
 			if (parsedCursor && start >= sorted.length) {
@@ -318,6 +320,10 @@ function createServer(): McpServer {
 				metadata: { title: note.title, createdAt: note.createdAt },
 			});
 
+			// Tell any open subscriptions/listen streams on this Worker instance
+			// that the resource list gained a note.
+			handler.notify.resourcesChanged();
+
 			return {
 				content: [
 					{
@@ -360,6 +366,9 @@ function createServer(): McpServer {
 
 			await env.NOTES.delete(noteKey(id));
 
+			// Same notice as create_note: the resource list lost a note.
+			handler.notify.resourcesChanged();
+
 			const deletedNote: NoteSummary = {
 				id: note.id,
 				title: note.title,
@@ -374,6 +383,52 @@ function createServer(): McpServer {
 					},
 				],
 				structuredContent: { deletedNote },
+			};
+		},
+	);
+
+	// Each note is also a read-only resource at note://<id>. The template's list
+	// callback answers resources/list, and the read callback returns the note's
+	// text for resources/read. The app or user chooses resources; the model
+	// cannot call them the way it calls a tool.
+	server.registerResource(
+		"note",
+		new ResourceTemplate("note://{id}", {
+			list: async () => {
+				const notes = sortNoteSummaries(await listNoteSummaries(), "newest");
+				return {
+					resources: notes.map((note) => ({
+						uri: `note://${note.id}`,
+						name: note.title,
+						title: note.title,
+						description: `Saved note created ${note.createdAt}`,
+						mimeType: "text/plain",
+					})),
+				};
+			},
+		}),
+		{
+			title: "Stockroom note",
+			description:
+				"A saved Stockroom note, read-only. Read it at note://<id> or attach it to a chat.",
+			mimeType: "text/plain",
+			// Notes become private to the caller from step 04, and a deleted note
+			// must not keep being served from a saved copy, so never cache a read.
+			cacheHint: { ttlMs: 0, cacheScope: "private" },
+		},
+		async (uri, variables) => {
+			// The id comes from the client's URI, so validate it before trusting it.
+			const rawId = typeof variables.id === "string" ? variables.id : "";
+			const parsedId = z.uuid().safeParse(rawId);
+			const note = parsedId.success ? await readNote(parsedId.data) : null;
+			if (note === null) {
+				// Clients get a JSON-RPC error (-32602, data: { uri }), not a
+				// friendly text result; the host app handles a missing resource.
+				throw new ResourceNotFoundError(uri.href);
+			}
+
+			return {
+				contents: [{ uri: uri.href, mimeType: "text/plain", text: note.content }],
 			};
 		},
 	);

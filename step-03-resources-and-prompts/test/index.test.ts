@@ -31,11 +31,38 @@ interface NoteSummaryData {
 	createdAt: string;
 }
 
+interface ResourceInfo {
+	uri: string;
+	name: string;
+	title?: string;
+	description?: string;
+	mimeType?: string;
+}
+
+interface ResourceTemplateInfo {
+	name: string;
+	uriTemplate: string;
+	title?: string;
+	description?: string;
+	mimeType?: string;
+}
+
+interface ResourceContent {
+	uri: string;
+	mimeType?: string;
+	text?: string;
+}
+
 interface JsonRpcResponse {
 	jsonrpc: string;
 	id: number | string | null;
 	result?: {
 		tools?: ToolInfo[];
+		resources?: ResourceInfo[];
+		resourceTemplates?: ResourceTemplateInfo[];
+		contents?: ResourceContent[];
+		ttlMs?: number;
+		cacheScope?: string;
 		content?: Array<{ type: string; text?: string }>;
 		structuredContent?: {
 			note?: NoteData;
@@ -46,7 +73,7 @@ interface JsonRpcResponse {
 		};
 		isError?: boolean;
 	};
-	error?: { code: number; message: string };
+	error?: { code: number; message: string; data?: { uri?: string } };
 }
 
 async function postMcp(body: unknown): Promise<JsonRpcResponse> {
@@ -83,6 +110,50 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<Js
 		method: "tools/call",
 		params: { name, arguments: args },
 	});
+}
+
+const MODERN_META = {
+	"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+	"io.modelcontextprotocol/clientInfo": { name: "vitest", version: "1.0.0" },
+	"io.modelcontextprotocol/clientCapabilities": {},
+};
+
+async function callResource(uri: string): Promise<JsonRpcResponse> {
+	return postMcp({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "resources/read",
+		params: { uri },
+	});
+}
+
+// A 2026-07-28 request carries its protocol version and client info in params._meta
+// and mirrors the method (and name) in HTTP headers.
+async function postModern(
+	method: string,
+	params: Record<string, unknown>,
+	nameHeader?: string,
+): Promise<{ response: Response; body: JsonRpcResponse }> {
+	const headers: Record<string, string> = {
+		"content-type": "application/json",
+		accept: "application/json, text/event-stream",
+		"MCP-Protocol-Version": "2026-07-28",
+		"Mcp-Method": method,
+	};
+	if (nameHeader !== undefined) {
+		headers["Mcp-Name"] = nameHeader;
+	}
+	const response = await exports.default.fetch("https://example.com/mcp", {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method,
+			params: { ...params, _meta: MODERN_META },
+		}),
+	});
+	return { response, body: (await response.json()) as JsonRpcResponse };
 }
 
 function textOf(res: JsonRpcResponse): string {
@@ -432,4 +503,114 @@ describe("step-03-resources-and-prompts notes MCP server", () => {
 			expect(notes.map((note) => note.title)).toContain(title);
 		}
 	});
+});
+
+describe("step-03-resources-and-prompts resources and notifications", () => {
+	it("advertises the note://{id} template, lists each note as a resource and reads its text", async () => {
+		const templatesRes = await postMcp({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "resources/templates/list",
+			params: {},
+		});
+		expect(templatesRes.error).toBeUndefined();
+		expect(templatesRes.result?.resourceTemplates).toEqual([
+			{
+				name: "note",
+				uriTemplate: "note://{id}",
+				title: "Stockroom note",
+				description:
+					"A saved Stockroom note, read-only. Read it at note://<id> or attach it to a chat.",
+				mimeType: "text/plain",
+			},
+		]);
+
+		const empty = await postMcp({
+			jsonrpc: "2.0",
+			id: 2,
+			method: "resources/list",
+			params: {},
+		});
+		expect(empty.result?.resources).toEqual([]);
+
+		const first = await createNote("First note", "One");
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const second = await createNote("Second note", "Two");
+
+		const listed = await postMcp({
+			jsonrpc: "2.0",
+			id: 3,
+			method: "resources/list",
+			params: {},
+		});
+		expect(listed.error).toBeUndefined();
+		expect(listed.result?.resources).toEqual([
+			{
+				uri: `note://${second.id}`,
+				name: "Second note",
+				title: "Second note",
+				description: `Saved note created ${second.createdAt}`,
+				mimeType: "text/plain",
+			},
+			{
+				uri: `note://${first.id}`,
+				name: "First note",
+				title: "First note",
+				description: `Saved note created ${first.createdAt}`,
+				mimeType: "text/plain",
+			},
+		]);
+
+		const uri = `note://${first.id}`;
+		const read = await callResource(uri);
+		expect(read.error).toBeUndefined();
+		expect(read.result?.contents).toEqual([
+			{ uri, mimeType: "text/plain", text: "One" },
+		]);
+	});
+
+	it("returns a -32602 JSON-RPC error with data.uri for missing, malformed or deleted notes", async () => {
+		const note = await createNote("Karachi Foods call", "Ali wants a price list on Friday.");
+
+		const missingUri = "note://00000000-0000-4000-8000-000000000000";
+		const missing = await callResource(missingUri);
+		expect(missing.result).toBeUndefined();
+		expect(missing.error?.code).toBe(-32602);
+		expect(missing.error?.data).toEqual({ uri: missingUri });
+
+		const malformedUri = "note://not-a-uuid";
+		const malformed = await callResource(malformedUri);
+		expect(malformed.result).toBeUndefined();
+		expect(malformed.error?.code).toBe(-32602);
+		expect(malformed.error?.data).toEqual({ uri: malformedUri });
+
+		await callTool("delete_note", { id: note.id });
+		const uri = `note://${note.id}`;
+		const afterDelete = await callResource(uri);
+		expect(afterDelete.result).toBeUndefined();
+		expect(afterDelete.error?.code).toBe(-32602);
+		expect(afterDelete.error?.data).toEqual({ uri });
+	});
+
+	it("marks a resource read private and uncacheable for 2026-07-28 clients", async () => {
+		const note = await createNote("Cache test", "Private note text.");
+		const uri = `note://${note.id}`;
+
+		const { response, body } = await postModern("resources/read", { uri }, uri);
+		expect(response.status).toBe(200);
+		expect(body.error).toBeUndefined();
+		expect(body.result?.contents?.[0]).toMatchObject({
+			uri,
+			mimeType: "text/plain",
+			text: "Private note text.",
+		});
+		expect(body.result?.ttlMs).toBe(0);
+		expect(body.result?.cacheScope).toBe("private");
+	});
+
+	// A live list-changed notification opens an SSE stream on one request while
+	// another request writes a note. The Workers Vitest runtime treats the open
+	// stream and the later request as separate request contexts and rejects the
+	// cross-request write, so this behavior is verified against `npm run dev`
+	// with the curl `subscriptions/listen` + `create_note` commands instead.
 });
