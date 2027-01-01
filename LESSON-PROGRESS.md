@@ -1,7 +1,7 @@
 # Lesson progress
 
 - Step: 03 — Resources and Prompts (`step-03-resources-and-prompts/`)
-- Last finished: prompt 5 review — NOTES.md now classifies every feature: 4 tools (`list_notes`, `get_note`, `create_note`, `delete_note`), the `note://{id}` resource template, the `summarize_notes` prompt and the list-changed notice, with moves suggested (summarize procedure → skill in step 10, delete confirmation → elicitation in step 16).
-- Next: review and commit the prompt 5 NOTES.md changes in GitHub Desktop (suggested message: `step-03: review the server's tools, resources and prompts in notes`), then prompt 6 — deploy `learn-mcp-step-03` and do the manual tests in Claude, Claude Desktop and ChatGPT, with MCP Inspector (including its Prompts tab) as fallback.
-- Check again: why the model still needs `list_notes`/`get_note` when each note is a resource; why `create_note`/`delete_note` must be tools; what would move to a skill later.
-- Reminder for later: prompt 6 deploy + manual tests, screenshots `claude.png`/`chatgpt.png`, work-checker, practice questions, "Talk it through with your teacher", submission checklist, commit and tag `step-03-done`.
+- Last finished: prompt 6 deploy — `learn-mcp-step-03` deployed at `https://learn-mcp-step-03.soh-fde.workers.dev/mcp` (version `830c39fb-36a7-4921-bd37-7dd64c8d1e43`); live curl smoke checks confirmed 4 tools, `note://{id}` template, `summarize_notes` prompt, empty notes list; NOTES.md records the deploy and the live test list.
+- Next: do the live manual tests by hand — add the live URL as a custom connector in Claude (claude.ai/Claude Desktop) and ChatGPT, create a note, attach it as a resource, run `summarize_notes`, save `claude.png` and `chatgpt.png` (MCP Inspector fallback, including its Prompts tab); then commit the prompt 6 NOTES.md changes.
+- Check again: whether ChatGPT shows resources/prompts today (record what you see); how to reach the same work through tools if it doesn't; how the Inspector reads a resource and fetches a prompt.
+- Reminder for later: work-checker, practice questions (`https://panaversity.github.io/learn-mcp/practice/step-03.html`), "Talk it through with your teacher", submission checklist, commit and tag `step-03-done`.

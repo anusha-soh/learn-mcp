@@ -1,6 +1,6 @@
 # Step 03 notes: Resources and Prompts: The Other Two MCP Primitives
 
-Live server: <fill in after deploy: https://learn-mcp-step-03.soh-fde.workers.dev/mcp>
+Live server: https://learn-mcp-step-03.soh-fde.workers.dev/mcp
 Route: Semester edition
 AI workflow: Free route (OpenCode), following the Quratulain Zero-Cost AI Workflow
 Hours: in class ___ · at home ___ · total ___
@@ -166,7 +166,24 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
 - **Two-terminal PowerShell curl demo (done, by me):** Terminal 1 held a `subscriptions/listen` stream open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`, subscription id `99`) and printed the `notifications/subscriptions/acknowledged` ack (`{"notifications":{"resourcesListChanged":true}}`, `subscriptionId: 99`) plus `: keepalive` comments. Terminal 2 called `create_note` with title `Curl demo 2` and content `Hello from my own curl demo`; it returned note id `643a5b47-7929-4f9a-b13d-302162ca83ab` (`createdAt` `2026-12-30T10:32:53.599Z`). Terminal 1 then printed `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. The note stays in the local dev KV (fine; local only).
 - **Prompt checks by hand (done, via the Inspector CLI, modern era):** `prompts/list` returned `summarize_notes` ("Summarize Notes") with optional `tag` (`required: false`, description shown). `prompts/get` without a tag returned one `user` message telling the model to call `list_notes` (following `nextCursor`), read notes with `get_note` or `note://<id>`, summarize by title without inventing details, and not create/edit/delete. `prompts/get` with `tag=Karachi Foods` included `"Karachi Foods"` as a topic, keyword-or-meaning matching, a plain no-match reply, and the same closing. The first attempt hit the stale dev server (see Problems and fixes); after restarting `npm run dev` it worked.
 - **Still to do by hand:**
-  - After deploy: live server checks in fresh chats in Claude and ChatGPT (or record how ChatGPT shows resources/prompts and use MCP Inspector), screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
+  - Live server checks in fresh chats in Claude and ChatGPT (see Deploy and live manual tests below), screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
+
+## Deploy and live manual tests (instruction 6)
+
+**Deploy.** `npm run deploy` in `step-03-resources-and-prompts/` built and uploaded Worker `learn-mcp-step-03` (version ID `830c39fb-36a7-4921-bd37-7dd64c8d1e43`) with the `NOTES` KV binding (`c5e674ee2cfa41f19c4183223a46e1a0`, namespace `learn-mcp-step-03-notes`), live at `https://learn-mcp-step-03.soh-fde.workers.dev/mcp`.
+
+**Live smoke checks by curl (done):**
+
+- `tools/list` → `list_notes`, `get_note`, `create_note`, `delete_note`.
+- `resources/templates/list` → `note://{id}` ("Stockroom note", `text/plain`).
+- `resources/list` → `{"resources":[]}` (fresh live KV has no notes yet; there is no sign-in until step 04, so every client sees the same notes).
+- `prompts/list` → `summarize_notes` with optional `tag` (`required: false`).
+
+**To do by hand (live):**
+
+- **claude.ai / Claude Desktop:** add the live `/mcp` URL as a custom connector (Plugins/Connectors page, new entry beside the step 01/02 one), start a new chat, create or find a note, attach the note as a `note://<id>` resource, and run the `summarize_notes` prompt (without a tag and with one). Save `claude.png` showing the attached resource and the prompt run.
+- **ChatGPT:** add the live `/mcp` URL as a custom MCP server in Plugins, start a new chat, create or find a note, and record how ChatGPT shows resources and prompts today. Attach a note / run `summarize_notes` if it shows them; if not, use the Inspector fallback and record that in NOTES.md. Save `chatgpt.png`.
+- **MCP Inspector (fallback):** point it at the live URL with `--protocol-era modern`; check the Resources tab (list and read `note://<id>`, missing id gives `-32602`) and the Prompts tab (`summarize_notes`, tag empty and filled, Get Prompt shows the user message).
 
 ## What I built and how to run it
 
