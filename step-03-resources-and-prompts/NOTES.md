@@ -3,7 +3,7 @@
 Live server: https://learn-mcp-step-03.soh-fde.workers.dev/mcp
 Route: Semester edition
 AI workflow: Free route (OpenCode), following the Quratulain Zero-Cost AI Workflow
-Hours: in class ___ · at home ___ · total ___
+Hours: in class 1 · at home 6 · total 7
 
 ## Step 03 plan
 
@@ -201,12 +201,30 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
 
 ## What I built and how to run it
 
+Building on step 02's notes tools and Workers KV store, the server now also exposes each saved note as a resource at `note://<id>`: the host app lists and reads it, and the user can attach it to put it in the context. It also adds one ready-made `summarize_notes` prompt (with an optional `tag` argument) that the user can run directly from the prompt menu. The four tools (`list_notes`, `get_note`, `create_note`, `delete_note`) still create, list, read and delete notes.
+
+To run and test it locally:
+
+```bash
+cd step-03-resources-and-prompts
+npm install
+npm run typecheck
+npm test
+npm run dev
+```
+
+Then test it with the MCP Inspector on the local `/mcp` URL that `npm run dev` prints (for example `http://localhost:5173/mcp`, with `--protocol-era modern`): check the tools, the `note://{id}` resource and the `summarize_notes` prompt. After `npm run deploy`, the live server is at `https://learn-mcp-step-03.soh-fde.workers.dev/mcp`, tested in the MCP Inspector and connected as a custom connector in Claude and ChatGPT.
+
 ## My decisions
+
+**Missing or invalid `note://<id>`:** When a note is missing, malformed or deleted, the server returns a clear JSON-RPC error instead of an empty `contents` list or a "Not found" text result. The HTTP request still succeeds, so an empty or text result would just look like the note's content; throwing `ResourceNotFoundError` makes the server explicitly raise an error (`-32602`, `Resource not found: note://<id>`, `data: { uri }`) that the host app can recognize and display as a failure.
+
+**The `summarize_notes` `tag` argument:** Notes have no stored tag field, so I treat `tag` as a keyword search: a topic the model matches against each note by keyword or by meaning. I chose this because I needed a way to find the notes about a topic; the prompt tells the model to select matching notes even when they don't use the exact words, and to say plainly if no notes match.
 
 ## Practice
 Practice: 
 
 ## Reflection
 - What I learned: Reps are the salespeople at Stockroom's customer companies who use the assistant all day with customers. Notes are short CRM-style account notes stored as text in Workers KV, scoped per user from step 4. Tools are different: with a tool, the server hands text back to the model, which reads it and can recover from a message like "Note X not found. Use list_notes." Resources skip the model — the app asks for `note://<id>` because the user attached it or opened it — and whatever comes back as a successful result is shown as the note's content. So returning `contents: []` or `contents: [{ text: "Not found" }]` would make the app show an empty note or the words "Not found" as if that were the note. Instead the server sends a proper JSON-RPC error, like a website returning a 404 rather than a 200 page that says "not found": a response with an error code and message that the host app recognizes as a failure and displays (or handles) accordingly. Tools, skills and prompts: a tool is model-controlled, so when I type "summarize my notes about Karachi Foods" the model can choose to call list_notes/get_note itself; a prompt only runs if the user picks it from the menu, while a skill is advertised to the model by name and description so the model can load its instructions on demand when the typed request matches.
-- What was hard, and how I got past it:
-- What I will learn next on my own:
+- What was hard, and how I got past it: The last manual tests in ChatGPT and Claude were hard because I couldn't find the proper place in the plugins menu to attach a note as a resource, or (in ChatGPT) to run the prompt. I got past it by testing the live URL in the MCP Inspector instead, where I checked the resource list, read a note, and ran the `summarize_notes` prompt.
+- What I will learn next on my own: More about Cloudflare KV, and how authentication will work in the next steps.
