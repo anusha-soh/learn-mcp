@@ -45,7 +45,7 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 
 **C. Finish the step**
 - "Talk it through with your teacher" before any commit, then the Step 03 practice questions.
-- Submission checklist item by item, then commit, tag `step-03-done` and push in GitHub Desktop while `LESSON-PROGRESS.md` stays updated.
+- Submission checklist item by item, then commit, tag `step-03-done` and push from the git CLI while `LESSON-PROGRESS.md` stays updated.
 
 ### Problems and fixes
 
@@ -79,7 +79,7 @@ Building on step 02's Workers KV notes store, step 03 exposes each note as a res
 
 1. **Notes as resources** (in `src/index.ts`, inside `createServer()`):
    - Register one resource template: `ResourceTemplate("note://{id}", { list })` via `server.registerResource("note", template, { title, description, mimeType: "text/plain", cacheHint }, readCallback)`.
-   - The list callback reads the same KV metadata `list_notes` uses and returns one resource per note: `uri: note://<uuid>`, `name`/`title` = note title, `description`, `mimeType: "text/plain"`. `resources/list` and `resources/templates/list` both answer from this.
+   - The list callback reads the same KV metadata `list_notes` uses and returns one resource per note: `uri: note://<uuid>`, `name`/`title` = note title, `description`, `mimeType: "text/plain"`. The list callback feeds `resources/list`; `resources/templates/list` returns the registered `note://{id}` pattern.
    - The read callback parses the id from the URI, validates it as a UUID, calls the existing `readNote(id)`, and returns `contents: [{ uri, mimeType: "text/plain", text: ... }]` (title and created time can wrap it). A missing or invalid note throws `ResourceNotFoundError` so the client gets the spec's JSON-RPC error instead of an empty result.
    - Cache hints: `cacheScope: "private"` (notes become per-user from step 04) and a short `ttlMs` (to be set deliberately when writing the tests, since a note can be deleted at any time).
    - Tools stay unchanged; `get_note` etc. keep working beside the resources.
@@ -120,7 +120,7 @@ Implemented in `src/index.ts` with 3 new tests in `test/index.test.ts`; committe
 
 - **Who picks it:** A prompt is picked by the user from a menu (or slash command); the model never picks a prompt. A skill is advertised to the model with a name and description, and the model decides to use it when the user's request matches that description. (The client still asks the user to approve loading a skill from a server, and asks again when the skill's content changes.)
 - **When it loads:** A prompt is fetched with `prompts/get` when the user selects it, and its messages enter the conversation at that moment. A skill uses progressive disclosure: only its short metadata sits in context up front, and the full instructions (plus any files, read through `resources/read`) load on demand, mid-conversation, when the model needs them. It costs little context until used.
-- **Why it works better across clients:** A skill travels through `skills/list`, `skills/get` and `resources/read` — MCP features every client already supports — instead of relying on each app to build a prompt menu for connectors. The procedure lives on the server, versioned next to the tools it uses, so every connected client gets the same playbook and updates without users installing anything. Because the server authenticates callers, it can also serve a shared skill plus one built for each company. Skills over MCP is still a beta extension with rolling client support (Claude public beta, ChatGPT partial as of late 2026), so check the client support matrix; prompts stay in the spec for simple user-triggered templates.
+- **Why it works better across clients:** A skill is served through the Skills over MCP extension (`skills/list`, `skills/get`, with its files read through `resources/read`) instead of relying on each app to build a prompt menu for connectors. The procedure lives on the server, versioned next to the tools it uses, so every connected client gets the same playbook and updates without users installing anything. Because the server authenticates callers, it can also serve a shared skill plus one built for each company. Skills over MCP is still a beta extension with rolling client support (Claude public beta, ChatGPT partial as of late 2026), so check the client support matrix; prompts stay in the spec for simple user-triggered templates.
 
 **Checks.** `npm run typecheck` passed and `npm test` 15/15 passed: the 11 earlier tests plus 4 prompt tests — `prompts/list` advertises `summarize_notes` with optional `tag`; `prompts/get` without a tag points at `list_notes`, `nextCursor`, `get_note` and `note://<id>`; a tag is trimmed and asks for keyword or meaning matches; blank and over-long tags return `-32602`. Checked by hand with the Inspector CLI against `npm run dev` (`prompts/list`, `prompts/get` without a tag, and with `tag=Karachi Foods`).
 
@@ -134,7 +134,7 @@ The controller decides the primitive: the model calls **tools**, the host app or
 | `get_note` | Tool | Model | Reads one note's full content by ID while the model is working (for example, following the `summarize_notes` prompt). The same note is also a resource, but the tool is the model's read path and the resource is the user's. |
 | `create_note` | Tool | Model | A side effect (writes a note to KV) the model must be able to do when the user asks to remember something. Resources are read-only and prompt handlers must have no side effects, so only a tool fits. It also sends the list-changed notice. |
 | `delete_note` | Tool | Model | A destructive side effect (`destructiveHint: true`); the model can call it mid-conversation when the user asks to remove a note. The description tells the model to use it only when clearly asked and to find the ID first. |
-| `note://{id}` resource template (list + read) | Resource | Host app or user | Read-only note content at a URI. The template's list callback answers `resources/list` (and `resources/templates/list`) from live KV metadata; `resources/read` validates the UUID and returns the note text, or throws `ResourceNotFoundError` (`-32602`, `data: { uri }`) for a missing, malformed or deleted note. It is a template because notes are created and deleted at runtime, and `cacheHint` is `{ ttlMs: 0, cacheScope: "private" }` so a deleted note is never served from a saved copy and reads stay per-user from step 04. The user attaches or opens a resource to put it in context without the model calling anything. |
+| `note://{id}` resource template (list + read) | Resource | Host app or user | Read-only note content at a URI. The template's list callback feeds `resources/list` from live KV metadata (one resource per note), while `resources/templates/list` returns the registered `note://{id}` pattern; `resources/read` validates the UUID and returns the note text, or throws `ResourceNotFoundError` (`-32602`, `data: { uri }`) for a missing, malformed or deleted note. It is a template because notes are created and deleted at runtime, and `cacheHint` is `{ ttlMs: 0, cacheScope: "private" }` so a deleted note is never served from a saved copy and reads stay per-user from step 04. The user attaches or opens a resource to put it in context without the model calling anything. |
 | `summarize_notes` | Prompt | User | A named message template with one optional string argument, `tag` (Zod-validated before the handler runs). The user picks it from the client's prompt menu; the handler reads nothing and only returns one `user` message telling the model to use `list_notes`, `get_note` or an attached `note://<id>` resource, then write the summary. It does not contain the summary or any note data, so it is not a resource; it does not act on data, so it is not a tool. |
 
 **The list-changed notice is not a fourth primitive.** `handler.notify.resourcesChanged()` after `create_note` and `delete_note` sends `notifications/resources/list_changed`, a resource-list change notification. It belongs in the write tools that change the list, and reaches only clients holding an open `subscriptions/listen` stream on the same handler instance and Worker isolate. Nothing sends `prompts/list_changed` because the prompt list is fixed in code.
@@ -165,8 +165,6 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
   - Read the deleted id again → Read Error `Resource not found: note://42660cbc-6ddc-4ebf-89ad-2bc0ecc26276`.
 - **Two-terminal PowerShell curl demo (done, by me):** Terminal 1 held a `subscriptions/listen` stream open (`curl.exe -N`, `notifications: { resourcesListChanged: true }`, subscription id `99`) and printed the `notifications/subscriptions/acknowledged` ack (`{"notifications":{"resourcesListChanged":true}}`, `subscriptionId: 99`) plus `: keepalive` comments. Terminal 2 called `create_note` with title `Curl demo 2` and content `Hello from my own curl demo`; it returned note id `643a5b47-7929-4f9a-b13d-302162ca83ab` (`createdAt` `2026-12-30T10:32:53.599Z`). Terminal 1 then printed `{"method":"notifications/resources/list_changed","params":{"_meta":{"io.modelcontextprotocol/subscriptionId":99}}}`. The note stays in the local dev KV (fine; local only).
 - **Prompt checks by hand (done, via the Inspector CLI, modern era):** `prompts/list` returned `summarize_notes` ("Summarize Notes") with optional `tag` (`required: false`, description shown). `prompts/get` without a tag returned one `user` message telling the model to call `list_notes` (following `nextCursor`), read notes with `get_note` or `note://<id>`, summarize by title without inventing details, and not create/edit/delete. `prompts/get` with `tag=Karachi Foods` included `"Karachi Foods"` as a topic, keyword-or-meaning matching, a plain no-match reply, and the same closing. The first attempt hit the stale dev server (see Problems and fixes); after restarting `npm run dev` it worked.
-- **Still to do by hand:**
-  - Live server checks in fresh chats in Claude and ChatGPT (see Deploy and live manual tests below), final screenshots `claude.png` and `chatgpt.png`, work-checker run, tag and submit.
 
 ## Deploy and live manual tests (instruction 6)
 
@@ -179,7 +177,7 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
 - `resources/list` → `{"resources":[]}` (fresh live KV has no notes yet; there is no sign-in until step 04, so every client sees the same notes).
 - `prompts/list` → `summarize_notes` with optional `tag` (`required: false`).
 
-**Live manual checks so far (in progress, Claude and MCP Inspector):**
+**Live manual checks (Claude and MCP Inspector):**
 
 - **Claude tools (chat 1):** asked for two notes; the `Create Note` tool call saved `Karachi Foods follow-up` ("their interest in the new freezer line, to follow up next week") and `Hotel Lira call` ("renewal quote promised by Friday") — screenshots `manual-claude-create-notes.png` and `manual-claude-list-notes.png` (the second shows `List Notes` returning both, newest first, created Jan 1, 2027).
 - **Claude tools (chat 2):** one message created both notes ("Used Soh-fde MCP integration, loaded tools" → "Both notes are saved") — screenshot `manual-claude-create-both-notes.png`; `list all notes` returned all **4** notes and Claude noticed the duplicates and offered to delete the older two — screenshot `manual-claude-list-four-notes.png`. The 4 notes are expected because there is no sign-in yet: the live `learn-mcp-step-03-notes` KV is shared, so creating the same two notes in two chats makes two pairs (step 04 adds per-user notes).
@@ -198,6 +196,18 @@ npx @modelcontextprotocol/inspector --server-url http://localhost:5173/mcp --tra
 - Claude: tools, prompt dialog and prompt run with tag `karachi foods` (`claude.png`). Optional extra: run with no tag, and with a tag that matches nothing, to see the plain no-match reply.
 - ChatGPT: tools work (`chatgpt.png`, a copy of `manual-chatgpt-delete-duplicates.png`); no resources picker or `summarize_notes` prompt in this build, recorded above; connector + menu and Permissions screenshots saved as `manual-chatgpt-plugins-menu.png` and `manual-chatgpt-permissions.png`.
 - MCP Inspector (live): Resources list and read (`inspector-live-resources-list.png`, `inspector-live-resource-read.png`) and Prompts tab (`inspector-live-prompt-metro-mart.png`).
+
+**Screenshots map:**
+- `claude.png` — the `summarize_notes` prompt run in Claude (tag `karachi foods`); this build has no resource picker.
+- `chatgpt.png` — tools working in ChatGPT (`delete_note`: "Duplicates deleted"); this build shows tools only, no resources or prompts.
+- `inspector-live-resources-list.png` — live Inspector Resources tab: URIs (4) and Templates (1) `Stockroom note`.
+- `inspector-live-resource-read.png` — live Inspector reading a note (`Hotel Lira call`) as a resource.
+- `inspector-live-prompt-metro-mart.png` — live Inspector Prompts tab: `Summarize Notes` with tag `Metro Mart`.
+- `manual-*.png` — extra raw captures: Claude tools and prompt inputs, ChatGPT plugins menu, permissions and delete test.
+
+## Work-checker
+
+Ran in WSL (`stepcheck step-03-resources-and-prompts --run --live`), report saved to `step-check.md`. All file, NOTES.md, git-hygiene, secret and stack/tenancy checks passed; `npm run typecheck` passed and `npm test` passed 15/15. The only exception is the `--live` check: HTTP 403 `Error 1010: Access denied`, the known Cloudflare block on the Python-urllib User-Agent (same as step 02), not a server problem.
 
 ## What I built and how to run it
 
